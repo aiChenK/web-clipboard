@@ -301,7 +301,8 @@ function renderMessages({ scrollBottom = false } = {}) {
   }
 }
 
-function appendSingleMessage(msg) {
+function appendSingleMessage(msg, { isLocal = false } = {}) {
+  const isNearBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 150;
   const emptyEl = messagesList.querySelector('.empty-state, .messages-loading');
   if (emptyEl) {
     revokeBlobUrls(messagesList);
@@ -320,55 +321,90 @@ function appendSingleMessage(msg) {
     onToast: showToast,
     imageObserver
   });
+  el.classList.toggle('just-sent', isLocal);
   messagesList.appendChild(el);
   updateMessageCount();
 
-  const isAtBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 150;
-  if (isAtBottom || state.shouldStickToBottom) {
+  if (isNearBottom || state.shouldStickToBottom) {
     messagesList.scrollTop = messagesList.scrollHeight;
   }
 }
 
 function removeSingleMessage(id) {
-  const removeFromContainer = (container) => {
-    if (!container) return;
-    const el = container.querySelector(`.message[data-id="${CSS.escape(id)}"]`);
-    if (el) {
-      revokeBlobUrls(el);
-      el.remove();
-    }
-  };
-  removeFromContainer(messagesList);
-  removeFromContainer(favoritesList);
-
   // 删除会同时经本端调用与 socket 广播到达，第二次已无此消息，据此保证计数只减一次
-  const removedMsg = state.messages.find((m) => m.id === id) || state.favorites.find((f) => f.id === id);
-  const wasFavorite = removedMsg
-    ? Boolean(removedMsg.favorite) || Boolean(state.favorites.find((f) => f.id === id))
-    : false;
+  const removedMessage = state.messages.find((message) => message.id === id);
+  const removedFavorite = state.favorites.find((message) => message.id === id);
 
   state.messages = state.messages.filter((m) => m.id !== id);
   state.favorites = state.favorites.filter((m) => m.id !== id);
 
-  if (removedMsg) {
+  if (removedMessage || removedFavorite) {
     state.totalMessages = Math.max(state.totalMessages - 1, 0);
-    if (wasFavorite) state.totalFavorites = Math.max(state.totalFavorites - 1, 0);
+    if (removedMessage?.favorite || removedFavorite) {
+      state.totalFavorites = Math.max(state.totalFavorites - 1, 0);
+    }
   }
 
   if (state.currentTab === 'favorites') {
-    renderFavorites();
+    state.searchTotal = state.favorites.length;
+  } else if (removedMessage) {
+    state.searchTotal = Math.max(state.searchTotal - 1, 0);
   }
   updateMessageCount();
+  updateSearchResultCount();
+  groupControls.closeMoveMenu();
 
-  if (state.messages.length === 0) {
-    renderEmptyState();
+  removeMessageRow(messagesList, id, () => {
+    if (state.messages.length || state.isInitialLoading) return;
+    if (state.hasMoreMessages) {
+      loadInitialMessages({ scrollBottom: false });
+      return;
+    }
     renderOlderMessagesControl();
-  }
+    renderEmptyState();
+  });
+  removeMessageRow(favoritesList, id, () => {
+    if (!state.favorites.length) renderFavorites();
+  });
 
   if (window.ImageCache) {
     window.ImageCache.deleteThumbnail(state.userId, id);
     updateCacheButtonDisplay();
   }
+  refreshMessageCounts();
+}
+
+function removeMessageRow(container, id, onEmpty) {
+  const row = container?.querySelector(`.message[data-id="${CSS.escape(id)}"]:not(.deleting)`);
+  if (!row) return;
+
+  const finish = () => {
+    revokeBlobUrls(row);
+    if (row.parentElement !== container) return;
+    row.remove();
+    if (!container.querySelector('.message')) onEmpty();
+  };
+
+  if (!row.offsetHeight || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    finish();
+    return;
+  }
+
+  const { height, paddingTop, paddingBottom, borderBottomWidth, opacity, transform } = getComputedStyle(row);
+  row.inert = true;
+  row.classList.add('deleting');
+  const animation = row.animate([
+    { height, paddingTop, paddingBottom, borderBottomWidth, opacity, transform },
+    {
+      height: '0px',
+      paddingTop: '0px',
+      paddingBottom: '0px',
+      borderBottomWidth: '0px',
+      opacity: 0,
+      transform: 'translateX(-8px)'
+    }
+  ], { duration: 220, easing: 'ease-in-out', fill: 'forwards' });
+  animation.finished.then(finish, finish);
 }
 
 function updateSingleMessageFavorite(id, favorite, updatedMessage = null) {
@@ -543,7 +579,6 @@ async function handleDeleteMessage(id) {
   try {
     await apiDeleteMessage(id);
     removeSingleMessage(id);
-    await refreshGroupView({ scrollBottom: false, preserveHistory: true });
     showToast('已删除消息');
   } catch (error) {
     showToast(error.message || '删除消息失败');
@@ -565,21 +600,32 @@ async function refreshGroupView({ scrollBottom = true, preserveHistory = false }
   await Promise.all([loadInitialMessages({ scrollBottom, preserveHistory }), loadFavorites()]);
 }
 
-async function receiveMessage(message) {
+async function receiveMessage(message, { isLocal = false } = {}) {
   if (!state.messages.some((item) => item.id === message.id) && matchesCurrentSearch(message)) {
     state.messages.push(message);
     if (state.currentTab === 'messages') state.searchTotal += 1;
-    appendSingleMessage(message);
+    appendSingleMessage(message, { isLocal });
     updateSearchResultCount();
   }
+  await refreshMessageCounts();
+}
+
+async function refreshMessageCounts() {
   const viewKey = getViewKey();
   try {
-    const data = await fetchMessages({ limit: 1, groupId: state.currentGroup });
+    const data = await fetchMessages({
+      limit: 1,
+      keyword: state.searchKeyword,
+      category: state.searchCategory,
+      groupId: state.currentGroup
+    });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     state.totalMessages = data.totalMessages;
     state.totalFavorites = data.totalFavorites;
     state.counts = data.counts;
+    if (state.currentTab === 'messages') state.searchTotal = data.total;
     updateMessageCount();
+    updateSearchResultCount();
   } catch (error) {
     console.error('刷新消息计数失败:', error);
   }
@@ -873,7 +919,7 @@ async function processUploadQueue() {
       onAbortRef: (xhr) => { state.currentXhr = xhr; }
     });
 
-    if (res.message) await receiveMessage(res.message);
+    if (res.message) await receiveMessage(res.message, { isLocal: true });
   } catch (err) {
     if (err.message !== '上传已取消') {
       console.error('文件上传错误:', err);
@@ -979,7 +1025,7 @@ async function handleSendText() {
     textInput.value = '';
     textInput.style.height = 'auto';
 
-    if (res.message) await receiveMessage(res.message);
+    if (res.message) await receiveMessage(res.message, { isLocal: true });
   } catch (err) {
     showToast(err.message || '发送失败');
   } finally {
@@ -1471,15 +1517,13 @@ initSocketConnection({
     }
   },
   onNewMessage: (msg) => {
-    if (msg.sourceClientId !== getClientId()) {
+    const isLocal = msg.sourceClientId === getClientId();
+    if (!isLocal) {
       showToast(matchesCurrentSearch(msg) ? '收到新消息' : '收到新消息（不符合当前筛选条件）');
     }
-    receiveMessage(msg);
+    receiveMessage(msg, { isLocal });
   },
-  onDeleteMessage: (id) => {
-    removeSingleMessage(id);
-    refreshGroupView({ scrollBottom: false, preserveHistory: true });
-  },
+  onDeleteMessage: removeSingleMessage,
   onClearMessages: (data) => {
     applyClearedMessages(data);
     refreshGroupView({ scrollBottom: false, preserveHistory: true });

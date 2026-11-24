@@ -1212,8 +1212,7 @@ mark.search-highlight {
   padding: 14px var(--sp-5) 14px var(--sp-4);
   background: transparent;
   border-bottom: 1px solid var(--line);
-  transition: background var(--t-fast) ease, box-shadow var(--t-fast) ease,
-    opacity 200ms ease, transform 200ms ease;
+  transition: background var(--t-fast) ease, box-shadow var(--t-fast) ease;
 }
 
 .message::before {
@@ -1258,12 +1257,7 @@ mark.search-highlight {
   background: var(--surface);
 }
 
-.message.deleting {
-  opacity: 0;
-  transform: translateX(-8px);
-}
-
-/* 入场：只做一次错峰上浮，用 backwards 填充，避免压住删除动效 */
+/* 入场：只做一次错峰上浮 */
 @keyframes msgIn {
   from {
     opacity: 0;
@@ -1293,6 +1287,26 @@ mark.search-highlight {
 
 .messages-list > .message:nth-child(6) {
   animation-delay: 200ms;
+}
+
+.messages-list > .message.just-sent {
+  animation: msgSent var(--t-base) var(--ease) backwards;
+}
+
+@keyframes msgSent {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  25% {
+    background-color: var(--accent-soft);
+  }
+}
+
+.messages-list > .message.deleting {
+  animation: none;
+  overflow: hidden;
 }
 
 /* 左栏：时间 + 分享 */

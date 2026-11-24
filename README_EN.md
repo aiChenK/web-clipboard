@@ -29,6 +29,7 @@ A cross-device clipboard synchronization tool supporting real-time synchronizati
   - **Session Expiration Control**: Selectable session validity durations (10 minutes to 30 days) with auto-logout upon expiry
 - **Optimized Experience & Maintenance**
   - **PWA Ready**: Installable to desktop or mobile home screens for a fast, native-like app experience
+  - Sent messages fade in and deleted messages fade out and collapse. Both animations respect the system’s reduced motion setting (v1.8.7+)
   - **Local Fast-Open Cache**: IndexedDB smart caching for images, providing instant loading under weak networks with automatic LRU eviction
   - **Automated Lifecycle**: Auto-cleanup of expired messages and scheduled orphan file removal, with support for single message deletion and one-click clearing of unfavorited messages (v1.8.1+)
   - **Unified Visual Language & Tab Counts**: Paper-and-ink UI across the main app and share page; the Messages / Favorites tabs show live totals (v1.8.1+)
