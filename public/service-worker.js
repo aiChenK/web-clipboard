@@ -1,5 +1,5 @@
 // 发布版本 + 静态资源修订。
-const CACHE_NAME = 'web-clipboard-v1.8.7';
+const CACHE_NAME = 'web-clipboard-v1.8.8';
 const ASSETS = [
   '/',
   '/index.html',

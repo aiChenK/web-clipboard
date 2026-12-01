@@ -5,6 +5,7 @@
 import {
   TOP_LOAD_THRESHOLD,
   LARGE_IMAGE_THRESHOLD_BYTES,
+  HD_COMPRESS_MAX_EDGE,
   STORAGE_KEYS
 } from './js/config.js';
 
