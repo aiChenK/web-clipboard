@@ -222,7 +222,7 @@ export function createMessageElement(msg, {
     contentEl.appendChild(nameEl);
     contentEl.appendChild(metaEl);
 
-    // 媒体与下载统一经 authFetch 携带鉴权头后转 blob，避免访问密码进入 URL
+    // 音视频预览通过 authFetch 携带鉴权头。
     const mediaUrl = `/api/messages/${msg.id}/file-download`;
 
     async function fetchAuthenticatedBlobUrl(targetUrl) {
@@ -294,21 +294,25 @@ export function createMessageElement(msg, {
     downloadBtn.textContent = '下载文件';
     downloadBtn.addEventListener('click', async () => {
       downloadBtn.disabled = true;
-      downloadBtn.textContent = '下载中...';
-      const blobUrl = await fetchAuthenticatedBlobUrl(mediaUrl);
-      downloadBtn.disabled = false;
-      downloadBtn.textContent = '下载文件';
-      if (!blobUrl) {
+      downloadBtn.textContent = '准备下载…';
+      try {
+        const downloadUrl = `${mediaUrl}/browser`;
+        const response = await authFetch(downloadUrl, { method: 'POST' });
+        if (!response.ok) throw new Error(`下载失败: ${response.status}`);
+
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = '';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } catch (err) {
+        console.error('文件下载失败:', err);
         if (onToast) onToast('下载失败，请稍后重试');
-        return;
+      } finally {
+        downloadBtn.disabled = false;
+        downloadBtn.textContent = '下载文件';
       }
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = fileData.name || 'file';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
     });
     actionsEl.appendChild(downloadBtn);
   }

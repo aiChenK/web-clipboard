@@ -144,23 +144,24 @@ function renderMessage(msg) {
     downloadBtn.textContent = '下载文件';
     downloadBtn.addEventListener('click', async () => {
       downloadBtn.disabled = true;
+      downloadBtn.textContent = '准备下载…';
       try {
-        const res = await fetch(`/api/share/${shareId}/file`, { headers: shareAuthHeaders() });
+        const downloadUrl = `/api/share/${shareId}/file/browser`;
+        const res = await fetch(downloadUrl, { method: 'POST', headers: shareAuthHeaders() });
         if (!res.ok) throw new Error(`下载失败: ${res.status}`);
-        const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
+
         const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = fileData.name || 'file';
+        link.href = downloadUrl;
+        link.download = '';
         document.body.appendChild(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
       } catch (err) {
         console.error('分享文件下载失败:', err);
         showToast('下载失败，请稍后重试');
       } finally {
         downloadBtn.disabled = false;
+        downloadBtn.textContent = '下载文件';
       }
     });
     shareMessage.appendChild(downloadBtn);

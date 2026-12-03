@@ -3,7 +3,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { ACCESS_PASSWORD, BYTES_PER_MIB, JSON_BODY_LIMIT } = require('../config');
 const { getSettings } = require('../settings');
-const { isMultiUserMode } = require('../users');
+const { getUser, isMultiUserMode } = require('../users');
 const { requireAuth } = require('../middleware/auth');
 const { getUserState, getMessagesPage, schedulePersist, filterMessages } = require('../storage');
 const { getUploadRoot, getUserUploadRoot } = require('../storage');
@@ -11,6 +11,7 @@ const { uploadFields, resolveUploadAbsolute, deleteMessageFiles, removeFileIfExi
 const { toPublicMessage, UploadSizeError, persistImageContent, persistFileContent } = require('../message');
 const { createMessageId, toDateFolder, sanitizeFilename, decodeFilename, extensionFromMime, ensureDir, toPosixPath, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
 const { deleteSharesByMessageId } = require('../share');
+const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
 
 const { getMessageCounts, parseGroupId, validateGroup } = require('../groups');
 
@@ -321,9 +322,21 @@ router.get('/:id/image-original', requireAuth, async (req, res) => {
   return res.status(404).json({ error: '原图不存在' });
 });
 
-// 文件下载
-router.get('/:id/file-download', requireAuth, async (req, res) => {
-  const userId = req.userId;
+// 浏览器下载凭证在用户禁用、改密或切换到另一种运行模式后失效。
+function getFileDownloadAccessVersion(userId) {
+  if (!isMultiUserMode()) return userId === null ? '' : null;
+
+  const user = getUser(userId);
+  return user?.enabled ? `${user.updatedAt}.${user.hash}` : null;
+}
+
+router.get('/:id/file-download', requireAuth, downloadMessageFile);
+router.route('/:id/file-download/browser')
+  .post(requireAuth, downloadMessageFile)
+  .get(requireDownloadTicket(getFileDownloadAccessVersion), downloadMessageFile);
+
+function downloadMessageFile(req, res) {
+  const userId = req.downloadTicket ? req.downloadTicket.userId : req.userId;
   const state = getUserState(userId);
   const { id } = req.params;
   const message = state.messages.find((item) => item.id === id);
@@ -341,7 +354,15 @@ router.get('/:id/file-download', requireAuth, async (req, res) => {
 
   try {
     const absolute = resolveUploadAbsolute(content.filePath, userId);
-    return res.download(absolute, content.name);
+    if (req.method === 'POST') {
+      return issueDownloadTicket(req, res, { userId, accessVersion: getFileDownloadAccessVersion(userId) });
+    }
+    return sendDownload(req, res, {
+      filePath: absolute,
+      filename: content.name,
+      source: 'message',
+      messageId: message.id
+    });
   } catch (error) {
     if (error && error.code === 'ENOENT') {
       return res.status(404).json({ error: '文件不存在' });
@@ -349,7 +370,7 @@ router.get('/:id/file-download', requireAuth, async (req, res) => {
     console.error('下载文件失败:', error);
     return res.status(500).json({ error: '下载文件失败' });
   }
-});
+}
 
 // 删除消息
 router.delete('/:id', requireAuth, async (req, res) => {

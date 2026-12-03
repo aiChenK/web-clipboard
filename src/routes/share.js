@@ -5,6 +5,7 @@ const { createShare, getShareInfo, verifySharePassword, getShareContent, deleteS
 const { getShareConfig } = require('../settings');
 const { getUserState } = require('../storage');
 const { resolveUploadAbsolute } = require('../upload');
+const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
 
 const router = express.Router();
 
@@ -186,7 +187,12 @@ router.get('/:shareId/image', shareVerifyLimiter, async (req, res) => {
 });
 
 // 安全受控获取分享文件（供未登录但持有有效分享权限的访客下载）
-router.get('/:shareId/file', shareVerifyLimiter, async (req, res) => {
+router.get('/:shareId/file', shareVerifyLimiter, downloadSharedFile);
+router.route('/:shareId/file/browser')
+  .post(shareVerifyLimiter, downloadSharedFile)
+  .get(requireDownloadTicket(), downloadSharedFile);
+
+async function downloadSharedFile(req, res) {
   const { shareId } = req.params;
   const password = req.headers['x-share-password'] || req.query.password;
 
@@ -201,7 +207,7 @@ router.get('/:shareId/file', shareVerifyLimiter, async (req, res) => {
       return res.status(404).json({ error: '分享已过期' });
     }
 
-    if (share.password) {
+    if (share.password && !req.downloadTicket) {
       const verify = await verifySharePassword(shareId, password || '');
       if (!verify.success) {
         return res.status(401).json({ error: '需要密码或密码错误' });
@@ -215,12 +221,18 @@ router.get('/:shareId/file', shareVerifyLimiter, async (req, res) => {
     }
 
     const absolute = resolveUploadAbsolute(message.content.filePath, share.userId);
-    return res.download(absolute, message.content.name || 'file');
+    if (req.method === 'POST') return issueDownloadTicket(req, res);
+    return sendDownload(req, res, {
+      filePath: absolute,
+      filename: message.content.name || 'file',
+      source: 'share',
+      messageId: message.id
+    });
   } catch (error) {
     console.error('获取分享文件失败:', error);
     return res.status(500).json({ error: '获取分享文件失败' });
   }
-});
+}
 
 // 取消分享
 router.delete('/:shareId', requireAuth, async (req, res) => {
