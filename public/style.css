@@ -939,8 +939,19 @@ html[data-boot="pending"] #chat-section {
   overflow-wrap: anywhere;
 }
 
-#group-retention-hint {
+#group-retention-hint:not([hidden]) + #favorite-retention-hint {
   display: none;
+}
+
+#insert-newline {
+  display: none;
+}
+
+@media (any-pointer: coarse) {
+  #insert-newline {
+    display: inline-flex;
+    margin-inline-start: var(--sp-2);
+  }
 }
 
 .message-actions .message-group-action {
@@ -3345,14 +3356,6 @@ body:has(.share-page) {
 
   #message-count,
   #expire-info {
-    display: none;
-  }
-
-  #group-retention-hint:not([hidden]) {
-    display: inline;
-  }
-
-  #group-retention-hint:not([hidden]) + #favorite-retention-hint {
     display: none;
   }
 

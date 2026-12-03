@@ -15,6 +15,7 @@ const singleUserState = {
 };
 const dirtyUserIds = new Set();
 let persistRunning = false;
+let persistQueue = Promise.resolve();
 
 // 获取用户数据路径
 function getUserDataDir(userId) {
@@ -140,10 +141,7 @@ async function loadPersistedState(userId = null) {
 }
 
 // 持久化状态
-async function persistState(userId = null) {
-  const state = getUserState(userId);
-  const dataFile = getDataFile(userId);
-
+async function persistState(dataFile, state) {
   const payload = JSON.stringify(
     {
       messages: state.messages,
@@ -160,6 +158,14 @@ async function persistState(userId = null) {
   await ensureDir(dataDir);
   await fs.writeFile(tmpFile, payload, 'utf8');
   await fs.rename(tmpFile, dataFile);
+}
+
+function queuePersist(userId, write = (persist) => persist()) {
+  const dataFile = getDataFile(userId);
+  const state = getUserState(userId);
+  const run = () => write((nextState = state) => persistState(dataFile, nextState), state);
+  persistQueue = persistQueue.then(run, run);
+  return persistQueue;
 }
 
 // 迁移单用户数据到指定用户
@@ -224,11 +230,11 @@ function schedulePersist(userId = null) {
       if (isMultiUserMode()) {
         for (const uid of targetUsers) {
           if (uid) {
-            await persistState(uid);
+            await queuePersist(uid);
           }
         }
       } else {
-        await persistState(null);
+        await queuePersist(null);
       }
     } catch (error) {
       console.error('持久化消息失败:', error);
@@ -343,7 +349,7 @@ async function flushAllPersist() {
   const targets = isMultiUserMode() ? Array.from(userStates.keys()) : [null];
   for (const uid of targets) {
     try {
-      await persistState(uid);
+      await queuePersist(uid);
     } catch (error) {
       console.error(`停机前持久化失败 (用户: ${uid || '单用户'}):`, error);
     }
@@ -368,6 +374,7 @@ module.exports = {
   loadPersistedState,
   migrateLegacyData,
   schedulePersist,
+  queuePersist,
   flushAllPersist,
 
   // 分页函数

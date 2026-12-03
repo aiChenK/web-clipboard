@@ -97,6 +97,11 @@ function setupRoutes(app) {
   app.get('/admin', adminPageHandler);
   app.get('/admin.html', adminPageHandler);
 
+  // 修订号放在路径里，旧 Service Worker 忽略查询串时也不会命中旧模块。
+  app.get('/app-shell/:revision/app.js', (req, res) => res.sendFile(path.join(publicPath, 'app.js')));
+  app.get('/app-shell/:revision/style.css', (req, res) => res.sendFile(path.join(publicPath, 'style.css')));
+  app.use('/app-shell/:revision/js', express.static(path.join(publicPath, 'js')));
+
   // 静态文件（前端）
   app.use(express.static(publicPath));
 

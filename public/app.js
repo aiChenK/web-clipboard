@@ -672,7 +672,7 @@ async function loadInitialMessages({ scrollBottom = true, preserveHistory = fals
     updateSearchResultCount();
 
     renderUploadLimit(data.uploadMaxFileSizeMiB);
-    groupControls.renderExpiry(data.expireHours);
+    groupControls.renderExpiry?.(data.expireHours);
   } catch (error) {
     console.error('加载消息失败:', error);
     showToast('加载消息失败');
@@ -1032,6 +1032,11 @@ async function handleSendText() {
 
 if (sendTextBtn) sendTextBtn.addEventListener('click', handleSendText);
 
+function resizeTextInput() {
+  textInput.style.height = 'auto';
+  textInput.style.height = Math.min(textInput.scrollHeight, 200) + 'px';
+}
+
 if (textInput) {
   textInput.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey) return;
@@ -1042,9 +1047,13 @@ if (textInput) {
     sendTextBtn.click();
   });
 
-  textInput.addEventListener('input', () => {
-    textInput.style.height = 'auto';
-    textInput.style.height = Math.min(textInput.scrollHeight, 200) + 'px';
+  textInput.addEventListener('input', resizeTextInput);
+  document.getElementById('insert-newline')?.addEventListener('click', () => {
+    const { selectionStart, selectionEnd, maxLength } = textInput;
+    if (textInput.value.length - (selectionEnd - selectionStart) >= maxLength) return;
+    textInput.setRangeText('\n', selectionStart, selectionEnd, 'end');
+    textInput.focus();
+    resizeTextInput();
   });
 }
 
@@ -1055,8 +1064,7 @@ if (pasteTextBtn) {
       if (text) {
         textInput.value = text;
         textInput.focus();
-        textInput.style.height = 'auto';
-        textInput.style.height = Math.min(textInput.scrollHeight, 200) + 'px';
+        resizeTextInput();
       }
     } catch {
       showToast('无法读取剪贴板，请手动粘贴');

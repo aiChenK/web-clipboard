@@ -27,7 +27,8 @@ export class GroupControls {
       this.onChange();
     });
     document.getElementById('group-add').addEventListener('click', () => this.open());
-    document.getElementById('group-settings').addEventListener('click', () => {
+    const settingsButton = document.getElementById('group-settings') || document.getElementById('group-rename');
+    settingsButton.addEventListener('click', () => {
       this.open(state.groups.find((group) => group.id === state.currentGroup));
     });
     document.getElementById('group-delete').addEventListener('click', () => this.remove());
@@ -106,7 +107,7 @@ export class GroupControls {
       tab.dataset.groupId = group.id;
       const label = document.createElement('span');
       label.className = 'tab-label';
-      label.textContent = group.name;
+      label.textContent = group.name === '全部消息' ? `分组：${group.name}` : group.name;
       const count = document.createElement('span');
       count.className = 'tab-count';
       tab.append(label, count);
@@ -124,7 +125,8 @@ export class GroupControls {
     addButton.title = addButton.disabled ? `最多创建 ${state.maxGroups} 个分组` : '新建分组';
     document.getElementById('group-actions').classList.toggle('hidden', !group);
     document.getElementById('send-group-hint').textContent = group ? `发送到：${group.name} · ` : '';
-    document.getElementById('group-retention-hint').hidden = !group?.neverExpire;
+    const retentionHint = document.getElementById('group-retention-hint');
+    if (retentionHint) retentionHint.hidden = !group?.neverExpire;
     this.renderExpiry();
     const clearButton = document.getElementById('clear-all');
     clearButton.textContent = state.currentGroup === 'all' ? '清空未收藏' : '清空本组未收藏';
@@ -160,8 +162,10 @@ export class GroupControls {
     this.editId = group?.id ?? null;
     document.getElementById('group-modal-title').textContent = group ? '分组设置' : '新建分组';
     this.name.value = group?.name ?? '';
-    this.neverExpire.defaultChecked = group?.neverExpire ?? false;
-    this.neverExpire.checked = this.neverExpire.defaultChecked;
+    if (this.neverExpire) {
+      this.neverExpire.defaultChecked = group?.neverExpire ?? false;
+      this.neverExpire.checked = this.neverExpire.defaultChecked;
+    }
     this.error.classList.add('hidden');
     this.modal.classList.remove('hidden');
     this.name.focus();
@@ -173,21 +177,25 @@ export class GroupControls {
   }
 
   async submit() {
-    const settings = { name: this.name.value };
-    if (!this.editId || this.neverExpire.checked !== this.neverExpire.defaultChecked) {
-      settings.neverExpire = this.neverExpire.checked;
+    let neverExpire;
+    if (this.neverExpire && (!this.editId || this.neverExpire.checked !== this.neverExpire.defaultChecked)) {
+      neverExpire = this.neverExpire.checked;
     }
     const group = state.groups.find((item) => item.id === this.editId);
-    if (group?.neverExpire && settings.neverExpire === false && !window.confirm(
+    if (group?.neverExpire && neverExpire === false && !window.confirm(
       `关闭此分组的「不自动过期」？\n${EXPIRED_MESSAGES_HINT}`
     )) return;
 
     this.save.disabled = true;
     try {
-      const data = await saveGroup(this.editId, settings);
+      const data = await saveGroup(this.editId, this.name.value, neverExpire);
       state.currentTab = 'messages';
       state.currentGroup = data.group.id;
       this.apply(data.groups, data.counts);
+      if (neverExpire !== undefined && Boolean(data.group.neverExpire) !== neverExpire) {
+        this.editId = data.group.id;
+        throw new Error('分组保护设置未生效，请刷新页面后重试');
+      }
       this.onToast(this.editId ? '已保存分组设置' : '已新建分组');
       this.close();
       await this.onChange();

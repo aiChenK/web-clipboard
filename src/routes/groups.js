@@ -1,7 +1,7 @@
 const express = require('express');
 const { randomUUID } = require('crypto');
 const { requireAuth } = require('../middleware/auth');
-const { getUserState, schedulePersist } = require('../storage');
+const { getUserState, queuePersist } = require('../storage');
 const { MAX_GROUPS, getMessageCounts, validateGroupName } = require('../groups');
 
 const router = express.Router();
@@ -12,52 +12,58 @@ router.get('/', (req, res) => {
   res.json({ groups: state.groups, counts: getMessageCounts(state), maxGroups: MAX_GROUPS });
 });
 
-router.post('/', (req, res) => {
-  const state = getUserState(req.userId);
+router.post('/', (req, res) => updateGroups(req, res, ({ groups }) => {
   const { name, neverExpire = false } = req.body ?? {};
-  const error = validateGroupName(name, state.groups);
-  if (error) return res.status(400).json({ error });
-  if (typeof neverExpire !== 'boolean') return res.status(400).json({ error: '不自动过期必须为布尔值' });
-  if (state.groups.length >= MAX_GROUPS) return res.status(400).json({ error: `最多创建 ${MAX_GROUPS} 个分组` });
+  const error = validateGroupName(name, groups);
+  if (error) return { error };
+  if (typeof neverExpire !== 'boolean') return { error: '不自动过期必须为布尔值' };
+  if (groups.length >= MAX_GROUPS) return { error: `最多创建 ${MAX_GROUPS} 个分组` };
 
   const group = { id: randomUUID(), name: name.trim(), neverExpire };
-  state.groups.push(group);
-  schedulePersist(req.userId);
-  const counts = getMessageCounts(state);
-  req.app.get('io').broadcastGroups(req.userId, { groups: state.groups, counts });
-  res.json({ success: true, group, groups: state.groups, counts });
-});
+  return { group, groups: [...groups, group] };
+}));
 
-router.patch('/:id', (req, res) => {
-  const state = getUserState(req.userId);
-  const group = state.groups.find((item) => item.id === req.params.id);
-  if (!group) return res.status(404).json({ error: '分组不存在' });
-  const { name, neverExpire = group.neverExpire } = req.body ?? {};
-  const error = validateGroupName(name, state.groups, group.id);
-  if (error) return res.status(400).json({ error });
-  if (typeof neverExpire !== 'boolean') return res.status(400).json({ error: '不自动过期必须为布尔值' });
+router.patch('/:id', (req, res) => updateGroups(req, res, ({ groups }) => {
+  const current = groups.find((group) => group.id === req.params.id);
+  if (!current) return { error: '分组不存在', status: 404 };
+  const { name, neverExpire = current.neverExpire } = req.body ?? {};
+  const error = validateGroupName(name, groups, current.id);
+  if (error) return { error };
+  if (typeof neverExpire !== 'boolean') return { error: '不自动过期必须为布尔值' };
 
-  group.name = name.trim();
-  group.neverExpire = neverExpire;
-  schedulePersist(req.userId);
-  const counts = getMessageCounts(state);
-  req.app.get('io').broadcastGroups(req.userId, { groups: state.groups, counts });
-  res.json({ success: true, group, groups: state.groups, counts });
-});
+  const group = { ...current, name: name.trim(), neverExpire };
+  return { group, groups: groups.map((item) => item === current ? group : item) };
+}));
 
-router.delete('/:id', (req, res) => {
-  const state = getUserState(req.userId);
-  const index = state.groups.findIndex((group) => group.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: '分组不存在' });
+router.delete('/:id', (req, res) => updateGroups(req, res, ({ groups }) => {
+  const removedGroupId = req.params.id;
+  const remaining = groups.filter((group) => group.id !== removedGroupId);
+  if (remaining.length === groups.length) return { error: '分组不存在', status: 404 };
+  return { groups: remaining, removedGroupId };
+}));
 
-  state.groups.splice(index, 1);
-  for (const message of state.messages) {
-    if (message.groupId === req.params.id) message.groupId = null;
-  }
-  schedulePersist(req.userId);
-  const counts = getMessageCounts(state);
-  req.app.get('io').broadcastGroups(req.userId, { groups: state.groups, counts });
-  res.json({ success: true, groups: state.groups, counts });
-});
+function updateGroups(req, res, buildUpdate) {
+  const { userId } = req;
+  return queuePersist(userId, async (persist, state) => {
+    const { group, groups, removedGroupId, error, status = 400 } = buildUpdate(state);
+    if (error) return res.status(status).json({ error });
+
+    const ungroup = (message) => message.groupId === removedGroupId ? { ...message, groupId: null } : message;
+    const messages = removedGroupId ? state.messages.map(ungroup) : state.messages;
+    try {
+      await persist({ ...state, groups, messages });
+    } catch (error) {
+      console.error('持久化分组失败:', error);
+      return res.status(500).json({ error: '分组设置写入失败，请重试' });
+    }
+
+    state.groups = groups;
+    // 落盘期间仍可收到消息，提交时要保留这些更新。
+    if (removedGroupId) state.messages = state.messages.map(ungroup);
+    const counts = getMessageCounts(state);
+    req.app.get('io').broadcastGroups(userId, { groups, counts });
+    return res.json({ success: true, group, groups, counts });
+  });
+}
 
 module.exports = router;

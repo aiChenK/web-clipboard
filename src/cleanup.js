@@ -37,10 +37,8 @@ async function cleanupExpiredData(userId = null) {
   schedulePersist(userId);
 
   // 广播通知客户端移除过期消息
-  if (socketHelper && socketHelper.io) {
-    for (const msg of expiredMessages) {
-      socketHelper.broadcastDelete(userId, msg.id);
-    }
+  if (socketHelper.io) {
+    socketHelper.broadcastClear(userId, { ids: expiredMessages.map((msg) => msg.id) });
   }
 
   // 清理关联分享

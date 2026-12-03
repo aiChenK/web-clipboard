@@ -35,8 +35,12 @@ function validateGroupName(value, groups, excludeId = null) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 30) {
     return '分组名称须为 1–30 个字符';
   }
-  if (['消息', '收藏', '全部', '未分组'].includes(value.trim())) return '此名称为系统保留名称';
-  if (groups.some((group) => group.id !== excludeId && group.name === value.trim())) {
+  const name = value.trim();
+  if (['消息', '收藏', '全部', '全部消息', '未分组'].includes(name) &&
+      !groups.some((group) => group.id === excludeId && group.name === name)) {
+    return '此名称为系统保留名称';
+  }
+  if (groups.some((group) => group.id !== excludeId && group.name === name)) {
     return '分组名称已存在';
   }
   return null;

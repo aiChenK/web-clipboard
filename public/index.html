@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Web Clipboard - 跨设备剪贴板</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="style.css?v=1.8.9">
+  <link rel="stylesheet" href="/app-shell/1.8.9-r3/style.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#f3f2ee">
   <!-- 主题引导：必须在样式之后、绘制之前同步执行，否则深色用户会看到首屏闪白 -->
@@ -102,8 +102,10 @@
         <div id="group-tabs" class="group-tabs"></div>
         <button id="group-add" class="tab group-add" type="button" title="新建分组" aria-label="新建分组">＋</button>
         <div id="group-actions" class="group-actions hidden">
-          <button id="group-settings" class="btn btn-small btn-secondary" type="button">分组设置</button>
-          <button id="group-delete" class="btn btn-small btn-secondary" type="button">删除分组</button>
+          <span id="group-rename">
+            <button id="group-settings" class="btn btn-small btn-secondary" type="button">分组设置</button>
+          </span>
+          <button id="group-delete" class="btn btn-small btn-danger" type="button">删除分组</button>
         </div>
       </div>
 
@@ -141,6 +143,7 @@
               <span id="group-retention-hint" hidden>此分组消息不自动过期</span>
               <span id="favorite-retention-hint">收藏后不会自动清理</span>
               <span id="upload-limit-info"></span>
+              <button id="insert-newline" class="btn btn-small btn-secondary" type="button">换行</button>
             </p>
             <div class="drop-overlay hidden" id="drop-overlay">
               <div class="drop-content">
@@ -346,7 +349,7 @@
   <script src="/socket.io/socket.io.js"></script>
   <script src="utils.js?v=1.8.9"></script>
   <script src="cache.js?v=1.8.9"></script>
-  <script type="module" src="app.js?v=1.8.9"></script>
+  <script type="module" src="/app-shell/1.8.9-r3/app.js"></script>
 </body>
 
 </html>

@@ -299,7 +299,9 @@ export async function fetchGroups() {
   return response.json();
 }
 
-export async function saveGroup(id, settings) {
+export async function saveGroup(id, name, neverExpire) {
+  // 缓存中的分组组件可能仍传入完整设置对象。
+  const settings = typeof name === 'string' ? { name, neverExpire } : name;
   const response = await authFetch(id ? `/api/groups/${encodeURIComponent(id)}` : '/api/groups', {
     method: id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'application/json' },

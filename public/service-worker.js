@@ -1,5 +1,7 @@
-// 发布版本 + 静态资源修订。
-const CACHE_NAME = 'web-clipboard-v1.8.9';
+// 页面和模块按这一修订号整批更新。
+const REVISION = '1.8.9-r3';
+const CACHE_NAME = `web-clipboard-v${REVISION}`;
+const APP_SHELL = `/app-shell/${REVISION}`;
 const ASSETS = [
   '/',
   '/index.html',
@@ -8,21 +10,24 @@ const ASSETS = [
   '/theme.js',
   '/utils.js',
   '/cache.js',
-  '/app.js',
+  `${APP_SHELL}/style.css`,
+  `${APP_SHELL}/app.js`,
   '/share.js',
+  '/manifest.json',
   '/heic2any.min.js',
   '/favicon.svg',
   '/socket.io/socket.io.js',
-  '/js/config.js',
-  '/js/state.js',
-  '/js/api.js',
-  '/js/socket.js',
-  '/js/media/image-process.js',
-  '/js/media/clipboard.js',
-  '/js/components/message-item.js',
-  '/js/components/groups.js',
-  '/js/components/modals.js',
-  '/js/components/share-modal.js'
+  `${APP_SHELL}/js/config.js`,
+  `${APP_SHELL}/js/state.js`,
+  `${APP_SHELL}/js/client.js`,
+  `${APP_SHELL}/js/api.js`,
+  `${APP_SHELL}/js/socket.js`,
+  `${APP_SHELL}/js/media/image-process.js`,
+  `${APP_SHELL}/js/media/clipboard.js`,
+  `${APP_SHELL}/js/components/message-item.js`,
+  `${APP_SHELL}/js/components/groups.js`,
+  `${APP_SHELL}/js/components/modals.js`,
+  `${APP_SHELL}/js/components/share-modal.js`
 ];
 
 // 安装 Service Worker 并预缓存核心静态资产
@@ -30,7 +35,7 @@ self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS);
+      return cache.addAll(ASSETS.map((asset) => new Request(new URL(asset, self.location.origin), { cache: 'reload' })));
     })
   );
 });
@@ -51,7 +56,6 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// 拦截 fetch 请求并应用 Stale-While-Revalidate 缓存策略
 self.addEventListener('fetch', (e) => {
   // 仅处理同源 GET 请求
   if (e.request.method !== 'GET') return;
@@ -72,9 +76,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  if (ASSETS.includes(url.pathname)) {
+    e.respondWith(caches.open(CACHE_NAME).then(async (cache) => {
+      return (await cache.match(url.pathname)) || fetch(e.request);
+    }));
+    return;
+  }
+
   e.respondWith(
-    // ignoreSearch：预缓存为无版本号 URL，运行时请求带 ?v= 查询参数，忽略查询串才能命中
-    caches.match(e.request, { ignoreSearch: true }).then((cachedResponse) => {
+    caches.match(e.request).then((cachedResponse) => {
       if (cachedResponse) {
         // 静态资产：缓存优先返回，同时后台默默 fetch 更新最新版本缓存
         fetch(e.request).then((networkResponse) => {
