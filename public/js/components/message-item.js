@@ -326,7 +326,8 @@ export function createMessageElement(msg, {
 
   const groupBtn = document.createElement('button');
   groupBtn.className = 'btn btn-secondary message-group-action';
-  groupBtn.textContent = `分组：${state.groups.find((group) => group.id === msg.groupId)?.name || '未分组'}`;
+  const groupName = state.groups.find((group) => group.id === msg.groupId)?.name;
+  groupBtn.textContent = groupName ? `分组：${groupName}` : '移到分组';
   groupBtn.setAttribute('aria-haspopup', 'menu');
   groupBtn.setAttribute('aria-controls', 'message-group-menu');
   groupBtn.setAttribute('aria-expanded', 'false');

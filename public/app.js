@@ -1039,10 +1039,12 @@ if (sendTextBtn) sendTextBtn.addEventListener('click', handleSendText);
 
 if (textInput) {
   textInput.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      handleSendText();
-    }
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    // Safari 确认输入法候选词时，isComposing 可能已为 false。
+    if (e.isComposing || e.keyCode === 229) return;
+
+    e.preventDefault();
+    sendTextBtn.click();
   });
 
   textInput.addEventListener('input', () => {

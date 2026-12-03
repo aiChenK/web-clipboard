@@ -118,7 +118,7 @@ export class GroupControls {
     addButton.disabled = state.groups.length >= state.maxGroups;
     addButton.title = addButton.disabled ? `最多创建 ${state.maxGroups} 个分组` : '新建分组';
     document.getElementById('group-actions').classList.toggle('hidden', !group);
-    document.getElementById('send-group-hint').textContent = `发送到：${group?.name || '未分组'} · 收藏后免于自动过期`;
+    document.getElementById('send-group-hint').textContent = group ? `发送到：${group.name} · ` : '';
     const clearButton = document.getElementById('clear-all');
     clearButton.textContent = state.currentGroup === 'all' ? '清空未收藏' : '清空本组未收藏';
     this.updateCounts();
