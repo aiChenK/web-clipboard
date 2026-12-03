@@ -299,11 +299,11 @@ export async function fetchGroups() {
   return response.json();
 }
 
-export async function saveGroup(id, name) {
+export async function saveGroup(id, settings) {
   const response = await authFetch(id ? `/api/groups/${encodeURIComponent(id)}` : '/api/groups', {
     method: id ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name })
+    body: JSON.stringify(settings)
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '保存分组失败');

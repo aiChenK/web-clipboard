@@ -78,7 +78,6 @@ const clearCacheBtn = document.getElementById('clear-cache-btn');
 const currentUserEl = document.getElementById('current-user');
 const connectionStatus = document.getElementById('connection-status');
 const messageCount = document.getElementById('message-count');
-const expireInfo = document.getElementById('expire-info');
 const uploadLimitInfo = document.getElementById('upload-limit-info');
 const toastEl = document.getElementById('toast');
 const imageProcessingState = document.getElementById('image-processing-state');
@@ -673,11 +672,7 @@ async function loadInitialMessages({ scrollBottom = true, preserveHistory = fals
     updateSearchResultCount();
 
     renderUploadLimit(data.uploadMaxFileSizeMiB);
-    if (data.expireHours && expireInfo) {
-      expireInfo.textContent = data.expireHours % 24 === 0
-        ? `消息将在 ${data.expireHours / 24} 天后过期`
-        : `消息将在 ${data.expireHours} 小时后过期`;
-    }
+    groupControls.renderExpiry(data.expireHours);
   } catch (error) {
     console.error('加载消息失败:', error);
     showToast('加载消息失败');
@@ -1334,7 +1329,7 @@ if (clearAllBtn) {
         }
       },
       {
-        hint: '关联的图片、文件与已创建的分享链接会一并删除，此操作不可撤销。'
+        hint: '清空范围内受分组保护的未收藏消息也会被删除。关联附件与分享链接会一并删除，此操作不可撤销。'
       }
     );
   });

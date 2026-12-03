@@ -1,6 +1,8 @@
 import { state } from '../state.js';
 import { fetchGroups, saveGroup, deleteGroup, moveMessageToGroup } from '../api.js';
 
+const EXPIRED_MESSAGES_HINT = '已超过保留期的未收藏消息会在下一轮自动清理时删除。';
+
 export class GroupControls {
   constructor({ onChange, onToast, onConfirm }) {
     this.onChange = onChange;
@@ -10,6 +12,7 @@ export class GroupControls {
     this.modal = document.getElementById('group-modal');
     this.form = document.getElementById('group-form');
     this.name = document.getElementById('group-name');
+    this.neverExpire = document.getElementById('group-never-expire');
     this.error = document.getElementById('group-error');
     this.save = document.getElementById('group-save');
     this.menu = document.getElementById('message-group-menu');
@@ -23,8 +26,10 @@ export class GroupControls {
       state.currentGroup = tab.dataset.groupId;
       this.onChange();
     });
-    document.getElementById('group-add').addEventListener('click', () => this.open('create'));
-    document.getElementById('group-rename').addEventListener('click', () => this.open('rename'));
+    document.getElementById('group-add').addEventListener('click', () => this.open());
+    document.getElementById('group-settings').addEventListener('click', () => {
+      this.open(state.groups.find((group) => group.id === state.currentGroup));
+    });
     document.getElementById('group-delete').addEventListener('click', () => this.remove());
     document.getElementById('group-cancel').addEventListener('click', () => this.close());
     this.modal.addEventListener('click', (event) => {
@@ -119,9 +124,27 @@ export class GroupControls {
     addButton.title = addButton.disabled ? `最多创建 ${state.maxGroups} 个分组` : '新建分组';
     document.getElementById('group-actions').classList.toggle('hidden', !group);
     document.getElementById('send-group-hint').textContent = group ? `发送到：${group.name} · ` : '';
+    document.getElementById('group-retention-hint').hidden = !group?.neverExpire;
+    this.renderExpiry();
     const clearButton = document.getElementById('clear-all');
     clearButton.textContent = state.currentGroup === 'all' ? '清空未收藏' : '清空本组未收藏';
     this.updateCounts();
+  }
+
+  renderExpiry(expireHours = this.expireHours) {
+    this.expireHours = expireHours;
+    const group = state.groups.find((item) => item.id === state.currentGroup);
+    const expireInfo = document.getElementById('expire-info');
+    if (group?.neverExpire) {
+      expireInfo.textContent = '此分组消息不自动过期';
+    } else if (expireHours) {
+      const duration = expireHours % 24 === 0 ? `${expireHours / 24} 天` : `${expireHours} 小时`;
+      expireInfo.textContent = group
+        ? `未收藏消息保留 ${duration}`
+        : `未收藏且未受分组保护的消息保留 ${duration}`;
+    } else {
+      expireInfo.textContent = '';
+    }
   }
 
   updateCounts() {
@@ -132,12 +155,13 @@ export class GroupControls {
     }
   }
 
-  open(mode) {
+  open(group = null) {
     this.closeMoveMenu();
-    this.mode = mode;
-    this.editId = state.currentGroup;
-    document.getElementById('group-modal-title').textContent = mode === 'create' ? '新建分组' : '重命名分组';
-    this.name.value = mode === 'rename' ? state.groups.find((group) => group.id === this.editId).name : '';
+    this.editId = group?.id ?? null;
+    document.getElementById('group-modal-title').textContent = group ? '分组设置' : '新建分组';
+    this.name.value = group?.name ?? '';
+    this.neverExpire.defaultChecked = group?.neverExpire ?? false;
+    this.neverExpire.checked = this.neverExpire.defaultChecked;
     this.error.classList.add('hidden');
     this.modal.classList.remove('hidden');
     this.name.focus();
@@ -149,13 +173,22 @@ export class GroupControls {
   }
 
   async submit() {
+    const settings = { name: this.name.value };
+    if (!this.editId || this.neverExpire.checked !== this.neverExpire.defaultChecked) {
+      settings.neverExpire = this.neverExpire.checked;
+    }
+    const group = state.groups.find((item) => item.id === this.editId);
+    if (group?.neverExpire && settings.neverExpire === false && !window.confirm(
+      `关闭此分组的「不自动过期」？\n${EXPIRED_MESSAGES_HINT}`
+    )) return;
+
     this.save.disabled = true;
     try {
-      const data = await saveGroup(this.mode === 'rename' ? this.editId : null, this.name.value);
+      const data = await saveGroup(this.editId, settings);
       state.currentTab = 'messages';
       state.currentGroup = data.group.id;
       this.apply(data.groups, data.counts);
-      this.onToast(this.mode === 'rename' ? '已重命名分组' : '已新建分组');
+      this.onToast(this.editId ? '已保存分组设置' : '已新建分组');
       this.close();
       await this.onChange();
     } catch (error) {
@@ -172,6 +205,15 @@ export class GroupControls {
       this.closeMoveMenu();
       this.menuButton = button;
       this.menu.replaceChildren();
+      this.menu.removeAttribute('aria-describedby');
+      if (!message.favorite && state.groups.some((group) => group.id === message.groupId && group.neverExpire)) {
+        const hint = document.createElement('p');
+        hint.id = 'message-group-move-hint';
+        hint.className = 'message-group-menu-hint';
+        hint.textContent = '移入普通分组或设为未分组后，将恢复自动过期。';
+        this.menu.appendChild(hint);
+        this.menu.setAttribute('aria-describedby', hint.id);
+      }
       for (const group of [{ id: null, name: '未分组' }, ...state.groups]) {
         const option = document.createElement('button');
         option.type = 'button';
@@ -219,16 +261,17 @@ export class GroupControls {
 
   remove() {
     const group = state.groups.find((item) => item.id === state.currentGroup);
+    const hint = `组内消息将移至未分组。${group.neverExpire ? EXPIRED_MESSAGES_HINT : ''}`;
     this.onConfirm(`删除分组「${group.name}」？`, async () => {
       try {
         const data = await deleteGroup(group.id);
         this.apply(data.groups, data.counts);
         await this.onChange();
-        this.onToast('已删除分组，消息仍保留在消息中');
+        this.onToast('已删除分组，消息已移至未分组');
       } catch (error) {
         this.onToast(error.message);
       }
-    }, { hint: '消息及其收藏状态、附件和分享链接都会保留。' });
+    }, { hint });
   }
 }
 

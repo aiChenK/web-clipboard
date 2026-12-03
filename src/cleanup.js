@@ -17,11 +17,12 @@ let orphanCleanupIntervalMinutes;
 async function cleanupExpiredData(userId = null) {
   const state = getUserState(userId);
   const cutoff = Date.now() - getSettings().expireHours * 60 * 60 * 1000;
+  const protectedGroups = new Set(state.groups.filter((group) => group.neverExpire).map((group) => group.id));
   const keptMessages = [];
   const expiredMessages = [];
 
   for (const msg of state.messages) {
-    if (msg.favorite || msg.timestamp >= cutoff) {
+    if (msg.favorite || msg.timestamp >= cutoff || protectedGroups.has(msg.groupId)) {
       keptMessages.push(msg);
     } else {
       expiredMessages.push(msg);

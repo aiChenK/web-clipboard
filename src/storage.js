@@ -73,7 +73,9 @@ function normalizePersistedState(state) {
   }
 
   const groups = Array.isArray(state.groups)
-    ? state.groups.filter((group) => group && typeof group.id === 'string' && typeof group.name === 'string')
+    ? state.groups
+      .filter((group) => group && typeof group.id === 'string' && typeof group.name === 'string')
+      .map((group) => ({ ...group, neverExpire: group.neverExpire === true }))
     : [];
   const groupIds = new Set(groups.map((group) => group.id));
   const persistedMessages = Array.isArray(state.messages) ? state.messages : [];

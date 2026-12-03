@@ -14,11 +14,13 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const state = getUserState(req.userId);
-  const error = validateGroupName(req.body?.name, state.groups);
+  const { name, neverExpire = false } = req.body ?? {};
+  const error = validateGroupName(name, state.groups);
   if (error) return res.status(400).json({ error });
+  if (typeof neverExpire !== 'boolean') return res.status(400).json({ error: '不自动过期必须为布尔值' });
   if (state.groups.length >= MAX_GROUPS) return res.status(400).json({ error: `最多创建 ${MAX_GROUPS} 个分组` });
 
-  const group = { id: randomUUID(), name: req.body.name.trim() };
+  const group = { id: randomUUID(), name: name.trim(), neverExpire };
   state.groups.push(group);
   schedulePersist(req.userId);
   const counts = getMessageCounts(state);
@@ -30,10 +32,13 @@ router.patch('/:id', (req, res) => {
   const state = getUserState(req.userId);
   const group = state.groups.find((item) => item.id === req.params.id);
   if (!group) return res.status(404).json({ error: '分组不存在' });
-  const error = validateGroupName(req.body?.name, state.groups, group.id);
+  const { name, neverExpire = group.neverExpire } = req.body ?? {};
+  const error = validateGroupName(name, state.groups, group.id);
   if (error) return res.status(400).json({ error });
+  if (typeof neverExpire !== 'boolean') return res.status(400).json({ error: '不自动过期必须为布尔值' });
 
-  group.name = req.body.name.trim();
+  group.name = name.trim();
+  group.neverExpire = neverExpire;
   schedulePersist(req.userId);
   const counts = getMessageCounts(state);
   req.app.get('io').broadcastGroups(req.userId, { groups: state.groups, counts });

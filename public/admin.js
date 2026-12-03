@@ -246,7 +246,7 @@
       return;
     }
     if (settings.expireHours < savedExpireHours && !window.confirm(
-      `消息保留期将从 ${savedExpireHours} 小时缩短至 ${settings.expireHours} 小时。下次清理将删除超期的未收藏消息及其关联附件和分享链接，删除后无法恢复。确定保存？`
+      `消息保留期将从 ${savedExpireHours} 小时缩短至 ${settings.expireHours} 小时。下次清理将删除已超期、未收藏且未受分组保护的消息及其关联附件和分享链接，删除后无法恢复。确定保存？`
     )) return;
 
     saveSettingsBtn.disabled = true;
