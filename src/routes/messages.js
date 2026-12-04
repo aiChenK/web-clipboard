@@ -429,7 +429,7 @@ router.patch('/:id/group', requireAuth, validateGroup('body'), (req, res) => {
   message.groupId = req.groupId;
   schedulePersist(req.userId);
   const publicMessage = toPublicMessage(message, req.userId);
-  req.app.get('io').broadcastMessageGroup(req.userId, publicMessage);
+  req.app.get('io').broadcastMessageGroup(req.userId, publicMessage, req.get('x-source-socket-id'));
   res.json({ success: true, message: publicMessage });
 });
 

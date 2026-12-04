@@ -4,8 +4,9 @@ import { fetchGroups, saveGroup, deleteGroup, moveMessageToGroup } from '../api.
 const EXPIRED_MESSAGES_HINT = '已超过保留期的未收藏消息会在下一轮自动清理时删除。';
 
 export class GroupControls {
-  constructor({ onChange, onToast, onConfirm }) {
+  constructor({ onChange, onMessageMoved, onToast, onConfirm }) {
     this.onChange = onChange;
+    this.onMessageMoved = onMessageMoved;
     this.onToast = onToast;
     this.onConfirm = onConfirm;
     this.tabs = document.getElementById('group-tabs');
@@ -254,12 +255,14 @@ export class GroupControls {
   }
 
   async move(id, groupId) {
+    const userId = state.userId;
     const options = this.menu.querySelectorAll('button');
     options.forEach((option) => { option.disabled = true; });
     try {
-      await moveMessageToGroup(id, groupId);
+      const { message } = await moveMessageToGroup(id, groupId);
+      if (!state.isAuthenticated || state.userId !== userId) return;
       this.closeMoveMenu();
-      await this.onChange();
+      this.onMessageMoved(message);
       this.onToast('已设置分组');
     } catch (error) {
       options.forEach((option) => { option.disabled = false; });

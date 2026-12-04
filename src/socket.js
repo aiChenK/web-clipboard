@@ -102,11 +102,12 @@ const socketHelper = {
     }
   },
 
-  broadcastMessageGroup(userId, message) {
+  broadcastMessageGroup(userId, message, sourceSocketId) {
+    const payload = { ...message, sourceSocketId };
     if (userId) {
-      this.io.to(userId).emit('message-group', message);
+      this.io.to(userId).emit('message-group', payload);
     } else {
-      this.io.emit('message-group', message);
+      this.io.emit('message-group', payload);
     }
   },
 

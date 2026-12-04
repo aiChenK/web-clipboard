@@ -330,8 +330,7 @@ export function createMessageElement(msg, {
 
   const groupBtn = document.createElement('button');
   groupBtn.className = 'btn btn-secondary message-group-action';
-  const groupName = state.groups.find((group) => group.id === msg.groupId)?.name;
-  groupBtn.textContent = groupName ? `分组：${groupName}` : '移到分组';
+  updateMessageGroupLabel(groupBtn, msg.groupId);
   groupBtn.setAttribute('aria-haspopup', 'menu');
   groupBtn.setAttribute('aria-controls', 'message-group-menu');
   groupBtn.setAttribute('aria-expanded', 'false');
@@ -371,4 +370,9 @@ export function createMessageElement(msg, {
   messageEl.appendChild(actionsEl);
 
   return messageEl;
+}
+
+export function updateMessageGroupLabel(button, groupId) {
+  const groupName = state.groups.find((group) => group.id === groupId)?.name;
+  button.textContent = groupName ? `分组：${groupName}` : '移到分组';
 }

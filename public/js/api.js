@@ -4,6 +4,7 @@
 
 import { STORAGE_KEYS } from './config.js';
 import { getClientId } from './client.js';
+import { getSocket } from './socket.js';
 import { state } from './state.js';
 
 // 统一的带凭证 Fetch 包装器
@@ -320,9 +321,12 @@ export async function deleteGroup(id) {
 }
 
 export async function moveMessageToGroup(id, groupId) {
+  const socketId = getSocket()?.id;
+  const headers = { 'Content-Type': 'application/json' };
+  if (socketId) headers['x-source-socket-id'] = socketId;
   const response = await authFetch(`/api/messages/${encodeURIComponent(id)}/group`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ groupId })
   });
   const data = await response.json();

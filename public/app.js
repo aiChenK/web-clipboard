@@ -50,7 +50,8 @@ import {
 } from './js/components/share-modal.js';
 
 import {
-  createMessageElement
+  createMessageElement,
+  updateMessageGroupLabel
 } from './js/components/message-item.js';
 
 import { GroupControls } from './js/components/groups.js';
@@ -277,18 +278,7 @@ function renderMessages({ scrollBottom = false } = {}) {
 
   const fragment = document.createDocumentFragment();
   state.messages.forEach((msg) => {
-    fragment.appendChild(createMessageElement(msg, {
-      searchKeyword: state.searchKeyword,
-      onOpenTextViewer: (m) => textViewerModal.open(m),
-      onOpenImageViewer: (m) => imageViewerModal.open(m),
-      onOpenRemark: (m) => remarkModal.open(m),
-      onOpenShare: (m) => shareModal.open(m),
-      onMoveGroup: (m, button, focus) => groupControls.openMoveMenu(m, button, focus),
-      onToggleFavorite: (id) => handleToggleFavorite(id),
-      onDelete: (id) => handleDeleteMessage(id),
-      onToast: showToast,
-      imageObserver
-    }));
+    fragment.appendChild(createMessageRow(msg));
   });
 
   revokeBlobUrls(messagesList);
@@ -309,7 +299,19 @@ function appendSingleMessage(msg, { isLocal = false } = {}) {
     messagesList.innerHTML = '';
   }
 
-  const el = createMessageElement(msg, {
+  const el = createMessageRow(msg);
+  el.classList.toggle('just-sent', isLocal);
+  messagesList.appendChild(el);
+  updateMessageCount();
+
+  if (isNearBottom || state.shouldStickToBottom) {
+    messagesList.scrollTop = messagesList.scrollHeight;
+  }
+}
+
+function createMessageRow(msg, isFavoritesView = false) {
+  return createMessageElement(msg, {
+    isFavoritesView,
     searchKeyword: state.searchKeyword,
     onOpenTextViewer: (m) => textViewerModal.open(m),
     onOpenImageViewer: (m) => imageViewerModal.open(m),
@@ -321,13 +323,71 @@ function appendSingleMessage(msg, { isLocal = false } = {}) {
     onToast: showToast,
     imageObserver
   });
-  el.classList.toggle('just-sent', isLocal);
-  messagesList.appendChild(el);
-  updateMessageCount();
+}
 
-  if (isNearBottom || state.shouldStickToBottom) {
-    messagesList.scrollTop = messagesList.scrollHeight;
+function applyMessageGroup(message) {
+  const matches = matchesCurrentSearch(message);
+  const cursor = state.messagePageCursor;
+  const inLoadedRange = !state.hasMoreMessages || !cursor || message.timestamp >= cursor.timestamp;
+  const hadMessages = state.messages.length > 0;
+  const hadFavorites = state.favorites.length > 0;
+  const isFavoritesView = state.currentTab === 'favorites';
+
+  updateMessageGroupInList(state.messages, messagesList, message, matches && inLoadedRange);
+  updateMessageGroupInList(state.favorites, isFavoritesView ? favoritesList : null, message, matches && message.favorite);
+
+  if (!cursor || (cursor.id === message.id && !matches)) {
+    state.messagePageCursor = state.messages[0] || null;
   }
+  if (isFavoritesView) {
+    state.searchTotal = state.favorites.length;
+    if (hadFavorites && !state.favorites.length) renderFavorites();
+  }
+  if (hadMessages && !state.messages.length && !state.isInitialLoading) {
+    if (state.hasMoreMessages) return loadInitialMessages({ scrollBottom: false });
+    renderEmptyState();
+  }
+  renderOlderMessagesControl();
+  return refreshMessageCounts({ updatePagination: true });
+}
+
+function updateMessageGroupInList(messages, container, message, include) {
+  const index = messages.findIndex((item) => item.id === message.id);
+  if (index === -1 && !include) return;
+  const row = container?.querySelector(`.message[data-id="${CSS.escape(message.id)}"]`);
+
+  if (index !== -1 && include) {
+    // 菜单事件持有原对象，原位更新后再次打开菜单就能读到新的分组。
+    messages[index].groupId = message.groupId;
+    const button = row?.querySelector('.message-group-action');
+    if (button) updateMessageGroupLabel(button, message.groupId);
+    return;
+  }
+
+  let anchor;
+  if (include) {
+    const nextIndex = messages.findIndex((item) => item.timestamp > message.timestamp);
+    const nextMessage = messages[nextIndex];
+    messages.splice(nextIndex === -1 ? messages.length : nextIndex, 0, message);
+    if (!container) return;
+    anchor = nextMessage && container.querySelector(`.message[data-id="${CSS.escape(nextMessage.id)}"]`);
+  } else {
+    messages.splice(index, 1);
+    if (!row) return;
+    anchor = row.nextElementSibling;
+  }
+
+  const anchorTop = anchor?.getBoundingClientRect().top;
+  const changeTop = include ? anchorTop : row.getBoundingClientRect().bottom;
+  const keepAnchor = anchorTop !== undefined && changeTop <= container.getBoundingClientRect().top;
+  if (include) {
+    container.querySelector('.empty-state, .messages-loading')?.remove();
+    container.insertBefore(createMessageRow(message, container === favoritesList), anchor || null);
+  } else {
+    revokeBlobUrls(row);
+    row.remove();
+  }
+  if (keepAnchor) container.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
 }
 
 function removeSingleMessage(id) {
@@ -514,19 +574,7 @@ function renderFavorites() {
 
   const fragment = document.createDocumentFragment();
   state.favorites.forEach((msg) => {
-    fragment.appendChild(createMessageElement(msg, {
-      isFavoritesView: true,
-      searchKeyword: state.searchKeyword,
-      onOpenTextViewer: (m) => textViewerModal.open(m),
-      onOpenImageViewer: (m) => imageViewerModal.open(m),
-      onOpenRemark: (m) => remarkModal.open(m),
-      onOpenShare: (m) => shareModal.open(m),
-      onMoveGroup: (m, button, focus) => groupControls.openMoveMenu(m, button, focus),
-      onToggleFavorite: (id) => handleToggleFavorite(id),
-      onDelete: (id) => handleDeleteMessage(id),
-      onToast: showToast,
-      imageObserver
-    }));
+    fragment.appendChild(createMessageRow(msg, true));
   });
 
   revokeBlobUrls(favoritesList);
@@ -587,6 +635,7 @@ async function handleDeleteMessage(id) {
 
 const groupControls = new GroupControls({
   onChange: () => switchTab(state.currentTab, state.currentGroup),
+  onMessageMoved: applyMessageGroup,
   onToast: showToast,
   onConfirm: showConfirmModal
 });
@@ -610,7 +659,7 @@ async function receiveMessage(message, { isLocal = false } = {}) {
   await refreshMessageCounts();
 }
 
-async function refreshMessageCounts() {
+async function refreshMessageCounts({ updatePagination = false } = {}) {
   const viewKey = getViewKey();
   try {
     const data = await fetchMessages({
@@ -623,7 +672,13 @@ async function refreshMessageCounts() {
     state.totalMessages = data.totalMessages;
     state.totalFavorites = data.totalFavorites;
     state.counts = data.counts;
-    if (state.currentTab === 'messages') state.searchTotal = data.total;
+    if (state.currentTab === 'messages') {
+      state.searchTotal = data.total;
+      if (updatePagination) {
+        state.hasMoreMessages = state.messagePageCursor !== null && state.messages.length < data.total;
+        renderOlderMessagesControl();
+      }
+    }
     updateMessageCount();
     updateSearchResultCount();
   } catch (error) {
@@ -720,18 +775,7 @@ async function loadOlderMessages() {
       state.messages = [...olderMessages, ...state.messages];
       const fragment = document.createDocumentFragment();
       olderMessages.forEach((msg) => {
-        fragment.appendChild(createMessageElement(msg, {
-          searchKeyword: state.searchKeyword,
-          onOpenTextViewer: (m) => textViewerModal.open(m),
-          onOpenImageViewer: (m) => imageViewerModal.open(m),
-          onOpenRemark: (m) => remarkModal.open(m),
-          onOpenShare: (m) => shareModal.open(m),
-          onMoveGroup: (m, button, focus) => groupControls.openMoveMenu(m, button, focus),
-          onToggleFavorite: (id) => handleToggleFavorite(id),
-          onDelete: (id) => handleDeleteMessage(id),
-          onToast: showToast,
-          imageObserver
-        }));
+        fragment.appendChild(createMessageRow(msg));
       });
       messagesList.insertBefore(fragment, messagesList.firstChild);
       updateMessageCount();
@@ -1550,10 +1594,7 @@ initSocketConnection({
     }
     refreshGroupView({ scrollBottom: false, preserveHistory: true });
   },
-  onMessageGroup: (message) => {
-    state.messages = state.messages.map((item) => item.id === message.id ? message : item).filter(matchesCurrentSearch);
-    refreshGroupView({ scrollBottom: false, preserveHistory: true });
-  },
+  onMessageGroup: applyMessageGroup,
   onUploadLimit: renderUploadLimit,
   onShareConfig: (config) => shareModal.applyConfig(config),
   onAuthError: () => {

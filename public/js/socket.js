@@ -97,7 +97,8 @@ export function initSocketConnection(callbacks = {}) {
     if (state.isAuthenticated && onGroupsUpdated) onGroupsUpdated(data);
   });
 
-  socket.on('message-group', (message) => {
+  socket.on('message-group', ({ sourceSocketId, ...message }) => {
+    if (sourceSocketId && sourceSocketId === socket.id) return;
     if (state.isAuthenticated && onMessageGroup) onMessageGroup(message);
   });
 
