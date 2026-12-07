@@ -320,6 +320,17 @@ export async function deleteGroup(id) {
   return data;
 }
 
+export async function reorderGroups(groupIds) {
+  const response = await authFetch('/api/groups/order', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ groupIds })
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '保存分组排序失败');
+  return data;
+}
+
 export async function moveMessageToGroup(id, groupId) {
   const socketId = getSocket()?.id;
   const headers = { 'Content-Type': 'application/json' };

@@ -373,6 +373,13 @@ export function createMessageElement(msg, {
 }
 
 export function updateMessageGroupLabel(button, groupId) {
-  const groupName = state.groups.find((group) => group.id === groupId)?.name;
-  button.textContent = groupName ? `分组：${groupName}` : '移到分组';
+  const group = state.groups.find((item) => item.id === groupId);
+  button.textContent = group ? `分组：${group.name}` : '移到分组';
+  const isProtected = Boolean(group?.neverExpire);
+  button.classList.toggle('is-protected', isProtected);
+  if (isProtected) {
+    button.title = `分组「${group.name}」消息不自动过期`;
+  } else {
+    button.removeAttribute('title');
+  }
 }

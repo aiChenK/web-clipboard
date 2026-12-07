@@ -851,6 +851,10 @@ html[data-boot="pending"] #chat-section {
   flex-shrink: 0;
 }
 
+.group-tabs {
+  position: relative;
+}
+
 .group-tabs:empty {
   display: none;
 }
@@ -860,6 +864,102 @@ html[data-boot="pending"] #chat-section {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.group-tabs.is-sortable .group-tab {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.group-tabs.is-reordering {
+  touch-action: none;
+}
+
+.group-tabs.is-reordering .group-tab {
+  cursor: grabbing;
+}
+
+.group-tab.is-dragging {
+  position: relative;
+  z-index: 3;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--r-xs);
+  box-shadow: var(--sh-2);
+  outline: 1px solid var(--accent-line);
+  will-change: transform;
+  cursor: grabbing;
+}
+
+.group-tab.is-dragging.is-settling {
+  box-shadow: var(--sh-1);
+  outline-color: transparent;
+  transition: transform 200ms var(--ease), box-shadow 200ms var(--ease), outline-color 200ms var(--ease);
+}
+
+.group-tab-protected {
+  gap: 6px;
+}
+
+.group-protected-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  opacity: 0.72;
+  transition: opacity var(--t-fast) ease, color var(--t-fast) ease;
+}
+
+.group-tab-protected:hover .group-protected-badge,
+.group-tab-protected.active .group-protected-badge {
+  opacity: 1;
+}
+
+.group-tab-protected .tab-count {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+.group-tab-protected.active .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.group-protected-badge svg {
+  display: block;
+}
+
+.message-group-option-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.message-group-menu .group-protected-badge {
+  opacity: 0.85;
+}
+
+.message-actions .message-group-action.is-protected {
+  border-color: var(--accent-line);
+  background: var(--accent-wash);
+  color: var(--accent-deep);
+}
+
+.message-actions .message-group-action.is-protected::before {
+  content: "∞";
+  margin-right: 4px;
+  font-family: var(--mono);
+  font-size: 0.9em;
+  color: var(--accent);
+}
+
+.message-actions .message-group-action.is-protected:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
 }
 
 .group-actions {

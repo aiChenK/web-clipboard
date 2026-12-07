@@ -23,6 +23,24 @@ router.post('/', (req, res) => updateGroups(req, res, ({ groups }) => {
   return { group, groups: [...groups, group] };
 }));
 
+router.put('/order', (req, res) => updateGroups(req, res, ({ groups }) => {
+  const { groupIds } = req.body ?? {};
+  if (!Array.isArray(groupIds) || groupIds.length !== groups.length) {
+    return { error: '分组排序参数无效' };
+  }
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  const reordered = [];
+  const seen = new Set();
+  for (const id of groupIds) {
+    if (typeof id !== 'string' || seen.has(id) || !byId.has(id)) {
+      return { error: '分组列表已变化，请刷新后重试' };
+    }
+    seen.add(id);
+    reordered.push(byId.get(id));
+  }
+  return { groups: reordered };
+}));
+
 router.patch('/:id', (req, res) => updateGroups(req, res, ({ groups }) => {
   const current = groups.find((group) => group.id === req.params.id);
   if (!current) return { error: '分组不存在', status: 404 };
