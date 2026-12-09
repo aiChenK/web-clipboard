@@ -4,6 +4,10 @@
 
 import { HD_COMPRESS_MAX_EDGE, THUMBNAIL_MAX_EDGE } from '../config.js';
 
+const HEIC_IMAGE_BRANDS = new Set(['heic', 'heix', 'heim', 'heis']);
+const HEIC_SEQUENCE_BRANDS = new Set(['hevc', 'hevx', 'hevm', 'hevs']);
+let heic2anyLoadingPromise = null;
+
 export function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -72,19 +76,74 @@ export async function createThumbnailBlob(fileOrBlob) {
   return compressImageToBlob(fileOrBlob, THUMBNAIL_MAX_EDGE, 0.92);
 }
 
-// 判定是否为 HEIC/HEIF 格式
-export function isHeicFile(file) {
-  if (!file) return false;
-  const mime = (file.type || '').toLowerCase();
-  if (mime === 'image/heic' || mime === 'image/heif') return true;
-  const name = file.name || '';
-  const ext = name.split('.').pop().toLowerCase();
-  return ext === 'heic' || ext === 'heif';
+export async function prepareMediaForUpload(file, onNotice) {
+  try {
+    const kind = await detectHeifKind(file);
+    if (!kind) return { file, type: file.type.startsWith('image/') ? 'image' : 'file' };
+    if (kind === 'sequence') return { file, type: 'file' };
+
+    onNotice?.('检测到 HEIF 图片，正在尝试转换格式...');
+    const heic2any = await ensureHeic2AnyLoaded();
+    const images = await heic2any({
+      blob: file,
+      toType: 'image/jpeg',
+      quality: 0.92,
+      multiple: true
+    });
+
+    if (images.length !== 1) return { file, type: 'file' };
+
+    const originalName = file.name || `image-${Date.now()}.heic`;
+    const jpeg = new File(images, `${originalName.replace(/\.[^.]+$/, '')}.jpg`, {
+      type: 'image/jpeg',
+      lastModified: file.lastModified || Date.now()
+    });
+    return { file: jpeg, type: 'image' };
+  } catch (err) {
+    console.error('HEIF 图片处理失败:', err);
+    onNotice?.('图片预处理失败，尝试原样上传');
+    return { file, type: 'file' };
+  }
+}
+
+async function detectHeifKind(file) {
+  const brands = await readFileBrands(file);
+  if (brands.includes('avif') || brands.includes('avis')) return null;
+
+  // 兼容品牌 hevc 也可能出现在单图里，序列以主品牌或专门的序列标识为准。
+  if (brands.includes('msf1') || HEIC_SEQUENCE_BRANDS.has(brands[0]) ||
+      /^image\/hei[cf]-sequence$/.test(file.type) || /\.hei[cf]s$/i.test(file.name)) {
+    return 'sequence';
+  }
+
+  if (brands.includes('mif1') || brands.some(brand => HEIC_IMAGE_BRANDS.has(brand)) ||
+      /^image\/hei[cf]$/.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
+    return 'image';
+  }
+  return null;
+}
+
+async function readFileBrands(file) {
+  // shortcut: 只检查文件开头 256 字节，遇到更长的 ftyp 品牌列表时再扩大读取范围。
+  const header = await file.slice(0, 256).arrayBuffer();
+  if (header.byteLength < 16) return [];
+
+  const bytes = String.fromCharCode(...new Uint8Array(header));
+  if (bytes.slice(4, 8) !== 'ftyp') return [];
+
+  const boxSize = new DataView(header).getUint32(0);
+  if (boxSize < 16 || boxSize > file.size || boxSize % 4 !== 0) return [];
+
+  const brands = [bytes.slice(8, 12)];
+  const end = Math.min(boxSize, header.byteLength);
+  for (let offset = 16; offset + 4 <= end; offset += 4) {
+    brands.push(bytes.slice(offset, offset + 4));
+  }
+  return brands;
 }
 
 // 动态载入本地 heic2any 库
-let heic2anyLoadingPromise = null;
-export function ensureHeic2AnyLoaded() {
+function ensureHeic2AnyLoaded() {
   if (window.heic2any) return Promise.resolve(window.heic2any);
   if (heic2anyLoadingPromise) return heic2anyLoadingPromise;
 
@@ -102,32 +161,4 @@ export function ensureHeic2AnyLoaded() {
   });
 
   return heic2anyLoadingPromise;
-}
-
-// 若为 HEIC 格式则在前端自动转换为高质量 JPEG File
-export async function convertHeicToJpegIfNeeded(file, onNotice) {
-  if (!isHeicFile(file)) return file;
-
-  try {
-    if (onNotice) onNotice('检测到 HEIC 图片，正在转换格式...');
-    await ensureHeic2AnyLoaded();
-    const result = await window.heic2any({
-      blob: file,
-      toType: 'image/jpeg',
-      quality: 0.92
-    });
-
-    const jpegBlob = Array.isArray(result) ? result[0] : result;
-    const origName = file.name || `image-${Date.now()}.heic`;
-    const newName = origName.replace(/\.(heic|heif)$/i, '.jpg');
-
-    return new File([jpegBlob], newName, {
-      type: 'image/jpeg',
-      lastModified: file.lastModified || Date.now()
-    });
-  } catch (err) {
-    console.error('HEIC 转换失败:', err);
-    if (onNotice) onNotice('HEIC 图片转换失败，尝试原样上传');
-    return file;
-  }
 }

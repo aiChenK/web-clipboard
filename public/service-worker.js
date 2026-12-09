@@ -1,5 +1,5 @@
 // 页面和模块按这一修订号整批更新。
-const REVISION = '1.8.12';
+const REVISION = '1.8.13';
 const CACHE_NAME = `web-clipboard-v${REVISION}`;
 const APP_SHELL = `/app-shell/${REVISION}`;
 const ASSETS = [

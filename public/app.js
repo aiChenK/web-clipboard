@@ -34,7 +34,7 @@ import {
 import {
   compressImageToBlob,
   createThumbnailBlob,
-  convertHeicToJpegIfNeeded
+  prepareMediaForUpload
 } from './js/media/image-process.js';
 
 import {
@@ -979,29 +979,21 @@ async function enqueueFilesForUpload(fileList) {
   const groupId = state.currentGroup === 'all' ? null : state.currentGroup;
   const files = Array.from(fileList);
 
-  // 1. 处理 HEIC 转换
+  // 1. 预处理并区分大图与常规文件
+  const largeImages = [];
+  const normalFiles = [];
   state.setImageProcessing(true);
-  const convertedFiles = [];
-  for (const f of files) {
-    const readyFile = await convertHeicToJpegIfNeeded(f, showToast);
-    convertedFiles.push(readyFile);
+  for (const sourceFile of files) {
+    const { file, type } = await prepareMediaForUpload(sourceFile, showToast);
+    if (type === 'image' && file.size > LARGE_IMAGE_THRESHOLD_BYTES) {
+      largeImages.push(file);
+    } else {
+      normalFiles.push({ file, type });
+    }
   }
   state.setImageProcessing(false);
 
-  // 2. 区分大图与常规文件
-  const largeImages = [];
-  const normalFiles = [];
-
-  for (const f of convertedFiles) {
-    const isImage = f.type && f.type.startsWith('image/');
-    if (isImage && f.size > LARGE_IMAGE_THRESHOLD_BYTES) {
-      largeImages.push(f);
-    } else {
-      normalFiles.push(f);
-    }
-  }
-
-  // 3. 超大图片统一弹窗询问策略
+  // 2. 超大图片统一弹窗询问策略
   let choice = 'compress';
   if (largeImages.length > 0) {
     const totalMB = (largeImages.reduce((sum, item) => sum + item.size, 0) / (1024 * 1024)).toFixed(1);
@@ -1009,19 +1001,15 @@ async function enqueueFilesForUpload(fileList) {
     if (choice === 'cancel') return;
   }
 
-  // 4. 加入队列
+  // 3. 加入队列
   state.setImageProcessing(true);
-  for (const f of normalFiles) {
-    const isImage = f.type && f.type.startsWith('image/');
-    let thumbBlob = null;
-    if (isImage) {
-      thumbBlob = await createThumbnailBlob(f);
-    }
+  for (const { file, type } of normalFiles) {
+    const thumbnailBlob = type === 'image' ? await createThumbnailBlob(file) : null;
     state.uploadQueue.push({
-      type: isImage ? 'image' : 'file',
-      file: f,
-      filename: f.name || 'file',
-      thumbnailBlob: thumbBlob,
+      type,
+      file,
+      filename: file.name || 'file',
+      thumbnailBlob,
       remark: '',
       groupId
     });
