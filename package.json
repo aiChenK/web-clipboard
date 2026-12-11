@@ -1,6 +1,6 @@
 {
   "name": "web-clipboard",
-  "version": "1.8.13",
+  "version": "1.9.0",
   "description": "",
   "main": "index.js",
   "scripts": {

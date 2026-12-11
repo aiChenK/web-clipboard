@@ -57,12 +57,13 @@ export async function login(userId, password) {
 }
 
 // 分页获取消息列表（支持关键词搜索与分类筛选）
-export async function fetchMessages({ before, beforeId, limit, keyword, category, groupId } = {}) {
+export async function fetchMessages({ before, beforeId, limit, keyword, category, groupId, excludeFavorites } = {}) {
   const params = new URLSearchParams();
   if (before) params.set('before', before);
   if (beforeId) params.set('beforeId', beforeId);
   if (limit) params.set('limit', limit);
   if (groupId && groupId !== 'all') params.set('groupId', groupId);
+  if (excludeFavorites) params.set('excludeFavorites', 'true');
   if (keyword) params.set('keyword', keyword);
   if (category && category !== 'all') params.set('category', category);
   if (state.currentMode === 'multi' && state.userId) {

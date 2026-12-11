@@ -53,15 +53,7 @@ export function createMessageElement(msg, {
 
   const favoriteBtn = document.createElement('button');
   favoriteBtn.className = 'btn btn-secondary message-favorite-action';
-  if (msg.favorite) {
-    favoriteBtn.classList.add('active');
-    favoriteBtn.classList.add('favorited');
-    favoriteBtn.textContent = '★ 已收藏';
-    favoriteBtn.title = '取消收藏';
-  } else {
-    favoriteBtn.textContent = '☆ 收藏';
-    favoriteBtn.title = '添加收藏';
-  }
+  updateFavoriteButton(favoriteBtn, msg.favorite);
   favoriteBtn.addEventListener('click', () => onToggleFavorite && onToggleFavorite(msg.id));
 
   // 根据类型渲染内容主体
@@ -370,6 +362,13 @@ export function createMessageElement(msg, {
   messageEl.appendChild(actionsEl);
 
   return messageEl;
+}
+
+export function updateFavoriteButton(button, favorite) {
+  button.classList.toggle('active', favorite);
+  button.classList.toggle('favorited', favorite);
+  button.textContent = favorite ? '★ 已收藏' : '☆ 收藏';
+  button.title = favorite ? '取消收藏' : '添加收藏';
 }
 
 export function updateMessageGroupLabel(button, groupId) {

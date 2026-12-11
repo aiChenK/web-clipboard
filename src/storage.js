@@ -301,16 +301,17 @@ function matchesKeyword(item, keyword) {
 }
 
 // 统一过滤函数
-function filterMessages(messages, { keyword, category, groupId } = {}) {
+function filterMessages(messages, { keyword, category, groupId, excludeFavorites } = {}) {
   const normKeyword = typeof keyword === 'string' ? keyword.trim() : '';
   const normCategory = typeof category === 'string' ? category.trim() : 'all';
 
-  if (groupId === undefined && !normKeyword && (!normCategory || normCategory === 'all')) {
+  if (groupId === undefined && !excludeFavorites && !normKeyword && (!normCategory || normCategory === 'all')) {
     return messages;
   }
 
   return messages.filter((item) => {
     return (groupId === undefined || item.groupId === groupId)
+      && (!excludeFavorites || !item.favorite)
       && matchesCategory(item, normCategory) && matchesKeyword(item, normKeyword);
   });
 }
@@ -326,10 +327,10 @@ function messagesBefore(messages, before, beforeId) {
 }
 
 // 获取消息分页
-function getMessagesPage({ before, beforeId, limit, userId = null, keyword = null, category = null, groupId }) {
+function getMessagesPage({ before, beforeId, limit, userId = null, keyword, category, groupId, excludeFavorites }) {
   const state = getUserState(userId);
   const pageLimit = clampPageSize(limit);
-  const filteredMessages = filterMessages(state.messages, { keyword, category, groupId });
+  const filteredMessages = filterMessages(state.messages, { keyword, category, groupId, excludeFavorites });
   const source = messagesBefore(filteredMessages, before, beforeId);
   const start = Math.max(source.length - pageLimit, 0);
   const page = source.slice(start);

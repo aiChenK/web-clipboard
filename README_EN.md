@@ -19,6 +19,8 @@ A cross-device clipboard synchronization tool supporting real-time synchronizati
 - **Global Search & Filter**
   - Instant fuzzy search across text content, filenames, and remarks with luminous keyword highlighting
   - Category pill filters (All / Text / Image / Video / File) with combined keyword search support
+  - On All Messages, use the filter next to the search box to hide favorites, grouped messages, or both. The browser remembers each account's choices when you clear a search or reload the page.
+  - With grouped messages hidden, Clear Unfavorited on All Messages and Favorites removes only ungrouped, unfavorited messages. In a specific group, it removes only that group's unfavorited messages. Keywords and type filters do not change what gets cleared.
 - **Secure Sharing**
   - Generate standalone shareable links for any message with custom passwords and expiration durations
   - Dedicated "My Shares" panel to view, copy, or revoke active share links anytime

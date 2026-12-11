@@ -1076,7 +1076,65 @@ html[data-boot="pending"] #chat-section {
   background: var(--surface-2);
 }
 
+.search-controls {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.message-filters {
+  position: relative;
+}
+
+.message-filters summary.btn {
+  height: 38px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-300);
+  list-style: none;
+}
+
+.message-filters summary::-webkit-details-marker {
+  display: none;
+}
+
+.message-filters.active summary.btn,
+.message-filters[open] summary.btn {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-deep);
+}
+
+.message-filters .tab-count {
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.message-filter-options {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  padding: var(--sp-1);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-2);
+}
+
+.message-filter-options label {
+  padding: 10px var(--sp-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-400);
+}
+
+.message-filter-options label:hover {
+  background: var(--accent-wash);
+}
+
 .search-input-wrapper {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1111,6 +1169,7 @@ html[data-boot="pending"] #chat-section {
 .search-input {
   flex: 1;
   min-width: 0;
+  text-overflow: ellipsis;
   padding: 4px 0;
   border: none;
   background: transparent;
@@ -3400,6 +3459,15 @@ body:has(.share-page) {
 
   .search-bar-panel {
     padding: 8px var(--sp-4);
+  }
+
+  .search-input-wrapper {
+    gap: 6px;
+    padding: 0 9px;
+  }
+
+  .search-result-count {
+    padding-left: 0;
   }
 
   .input-area {

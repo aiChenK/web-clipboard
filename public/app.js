@@ -51,6 +51,7 @@ import {
 
 import {
   createMessageElement,
+  updateFavoriteButton,
   updateMessageGroupLabel
 } from './js/components/message-item.js';
 
@@ -93,6 +94,10 @@ const searchClearBtn = document.getElementById('search-clear-btn');
 const searchPillsRow = document.getElementById('search-pills-row');
 const searchPills = document.querySelectorAll('.search-pill');
 const searchResultCount = document.getElementById('search-result-count');
+const messageFilters = document.getElementById('message-filters');
+const filterCount = document.getElementById('filter-count');
+const hideFavorites = document.getElementById('hide-favorites');
+const hideGrouped = document.getElementById('hide-grouped');
 
 const uploadProgressContainer = document.getElementById('upload-progress-container');
 const uploadProgressFill = document.getElementById('upload-progress-fill');
@@ -224,23 +229,21 @@ function updateTabCounts() {
 
 function updateMessageCount() {
   if (messageCount) {
-    if (state.isSearchActive) {
+    if (state.isSearchActive || isFilteringAllMessages()) {
       const list = state.currentTab === 'favorites' ? state.favorites : state.messages;
       messageCount.textContent = `筛选结果: ${list.length}/${state.searchTotal} 条`;
     } else {
       // 分页只加载了最近一页，状态栏与标签页计数都用服务端总数，避免显示「已加载条数」
-      messageCount.textContent = state.currentTab === 'favorites' ? `${state.totalFavorites} 条收藏` : `${state.totalMessages} 条消息`;
+      messageCount.textContent = state.currentTab === 'favorites' ? `${state.counts.favorites} 条收藏` : `${state.totalMessages} 条消息`;
     }
   }
   if (clearAllBtn) {
-    // 清空只作用于未收藏消息，用服务端总数计算，避免分页只加载一页时误判；
-    // 未收藏数为 0 时禁用，杜绝「点了没反应」的空点击
-    const favoriteTotal = state.totalFavorites || 0;
-    const clearableCount = Math.max(0, (state.totalMessages || 0) - favoriteTotal);
-    clearAllBtn.disabled = state.isInitialLoading || clearableCount === 0;
-    clearAllBtn.title =
-      clearableCount > 0
-        ? `将删除 ${clearableCount} 条未收藏消息，保留 ${favoriteTotal} 条收藏`
+    const { clearableCount, scope } = getClearScope();
+    clearAllBtn.disabled = state.isInitialLoading || !clearableCount;
+    clearAllBtn.title = clearableCount === null
+      ? '当前范围的消息数量尚未加载'
+      : clearableCount > 0
+        ? `将删除「${scope}」中的 ${clearableCount} 条未收藏消息`
         : '没有可清空的未收藏消息';
   }
   updateTabCounts();
@@ -254,10 +257,19 @@ function renderLoadingState() {
 
 function renderEmptyState() {
   revokeBlobUrls(messagesList);
+  let title = '暂无消息';
+  let hint = '发送文字、图片或文件开始使用';
+  if (isFilteringAllMessages()) {
+    title = '当前筛选条件下暂无消息';
+    hint = '试试调整搜索框右侧的筛选选项';
+  } else if (state.isSearchActive) {
+    title = '未找到匹配的消息';
+    hint = '请尝试更换关键词或分类选项';
+  }
   messagesList.innerHTML = `
     <div class="empty-state">
-      <p>${state.isSearchActive ? '未找到匹配的消息' : '暂无消息'}</p>
-      <p style="font-size: 0.8rem; margin-top: 8px;">${state.isSearchActive ? '请尝试更换关键词或分类选项' : '发送文字、图片或文件开始使用'}</p>
+      <p>${title}</p>
+      <p style="font-size: 0.8rem; margin-top: 8px;">${hint}</p>
     </div>
   `;
   updateMessageCount();
@@ -325,16 +337,16 @@ function createMessageRow(msg, isFavoritesView = false) {
   });
 }
 
-function applyMessageGroup(message) {
-  const matches = matchesCurrentSearch(message);
+function applyMessageChange(message) {
+  const matches = matchesMessageList(message);
   const cursor = state.messagePageCursor;
   const inLoadedRange = !state.hasMoreMessages || !cursor || message.timestamp >= cursor.timestamp;
   const hadMessages = state.messages.length > 0;
   const hadFavorites = state.favorites.length > 0;
   const isFavoritesView = state.currentTab === 'favorites';
 
-  updateMessageGroupInList(state.messages, messagesList, message, matches && inLoadedRange);
-  updateMessageGroupInList(state.favorites, isFavoritesView ? favoritesList : null, message, matches && message.favorite);
+  updateMessageInList(state.messages, messagesList, message, matches && inLoadedRange);
+  updateMessageInList(state.favorites, isFavoritesView ? favoritesList : null, message, message.favorite && matchesCurrentSearch(message));
 
   if (!cursor || (cursor.id === message.id && !matches)) {
     state.messagePageCursor = state.messages[0] || null;
@@ -351,16 +363,22 @@ function applyMessageGroup(message) {
   return refreshMessageCounts({ updatePagination: true });
 }
 
-function updateMessageGroupInList(messages, container, message, include) {
+function updateMessageInList(messages, container, message, include) {
   const index = messages.findIndex((item) => item.id === message.id);
   if (index === -1 && !include) return;
   const row = container?.querySelector(`.message[data-id="${CSS.escape(message.id)}"]`);
 
   if (index !== -1 && include) {
-    // 菜单事件持有原对象，原位更新后再次打开菜单就能读到新的分组。
+    // 事件处理器持有原消息对象，原位更新以保留菜单状态和媒体播放位置。
     messages[index].groupId = message.groupId;
-    const button = row?.querySelector('.message-group-action');
-    if (button) updateMessageGroupLabel(button, message.groupId);
+    messages[index].favorite = message.favorite;
+    if (row) {
+      updateMessageGroupLabel(row.querySelector('.message-group-action'), message.groupId);
+      row.classList.toggle('favorited', message.favorite);
+      updateFavoriteButton(row.querySelector('.message-favorite-action'), message.favorite);
+      const image = row.querySelector('img.message-image');
+      if (image) image.dataset.favorite = message.favorite ? '1' : '0';
+    }
     return;
   }
 
@@ -398,9 +416,10 @@ function removeSingleMessage(id) {
   state.messages = state.messages.filter((m) => m.id !== id);
   state.favorites = state.favorites.filter((m) => m.id !== id);
 
-  if (removedMessage || removedFavorite) {
+  const removed = removedMessage || removedFavorite;
+  if (removed && !(getMessageFilters().groupId === 'ungrouped' && removed.groupId)) {
     state.totalMessages = Math.max(state.totalMessages - 1, 0);
-    if (removedMessage?.favorite || removedFavorite) {
+    if (removed.favorite) {
       state.totalFavorites = Math.max(state.totalFavorites - 1, 0);
     }
   }
@@ -467,66 +486,9 @@ function removeMessageRow(container, id, onEmpty) {
   animation.finished.then(finish, finish);
 }
 
-function updateSingleMessageFavorite(id, favorite, updatedMessage = null) {
-  // 1. 更新 DOM 样式与按钮状态
-  const updateDom = (container) => {
-    if (!container) return;
-    const msgEl = container.querySelector(`.message[data-id="${CSS.escape(id)}"]`);
-    if (msgEl) {
-      msgEl.classList.toggle('favorited', favorite);
-      const favBtn = msgEl.querySelector('.message-favorite-action');
-      if (favBtn) {
-        favBtn.classList.toggle('active', favorite);
-        favBtn.classList.toggle('favorited', favorite);
-        favBtn.textContent = favorite ? '★ 已收藏' : '☆ 收藏';
-        favBtn.title = favorite ? '取消收藏' : '添加收藏';
-      }
-    }
-  };
-  updateDom(messagesList);
-  updateDom(favoritesList);
-
-  // 2. 同步更新 state.messages 中的对应项
-  const msg = state.messages.find((m) => m.id === id);
-  // 先记录变更前的收藏状态，用于幂等地维护收藏总数（本端操作与 socket 广播都会走到这里）
-  const wasFavorite = msg
-    ? Boolean(msg.favorite)
-    : Boolean(state.favorites.find((f) => f.id === id));
-  if (msg) msg.favorite = favorite;
-  if (wasFavorite !== Boolean(favorite)) {
-    state.totalFavorites = Math.max(state.totalFavorites + (favorite ? 1 : -1), 0);
-    updateTabCounts();
-  }
-
-  // 3. 同步维护 state.favorites 列表
-  if (favorite) {
-    const favMsg = updatedMessage || msg || state.favorites.find((f) => f.id === id);
-    if (favMsg && matchesCurrentSearch(favMsg)) {
-      const cloned = { ...favMsg, favorite: true };
-      const idx = state.favorites.findIndex((f) => f.id === id);
-      if (idx !== -1) {
-        state.favorites[idx] = cloned;
-      } else {
-        state.favorites.push(cloned);
-      }
-    }
-  } else {
-    state.favorites = state.favorites.filter((f) => f.id !== id);
-  }
-
-  // 4. 同步更新图片本地缓存的收藏状态
-  if (window.ImageCache) {
-    window.ImageCache.updateFavoriteStatus(state.userId, id, favorite);
-  }
-  const targetImgs = document.querySelectorAll(`.message[data-id="${CSS.escape(id)}"] img.message-image`);
-  targetImgs.forEach((img) => {
-    img.dataset.favorite = favorite ? '1' : '0';
-  });
-
-  // 5. 若当前在收藏标签页，重新渲染收藏列表
-  if (state.currentTab === 'favorites') {
-    renderFavorites();
-  }
+function applyFavorite({ message }) {
+  window.ImageCache?.updateFavoriteStatus(state.userId, message.id, message.favorite);
+  return applyMessageChange(message);
 }
 
 function updateSingleMessageRemark(id, remark) {
@@ -592,7 +554,6 @@ async function loadFavorites() {
     });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     state.favorites = data.messages || [];
-    state.totalFavorites = data.totalFavorites;
     state.counts = data.counts;
     if (state.currentTab === 'favorites') state.searchTotal = Number.isFinite(data.total) ? data.total : (data.messages ? data.messages.length : 0);
     updateMessageCount();
@@ -606,6 +567,7 @@ async function loadFavorites() {
 }
 
 async function handleToggleFavorite(id) {
+  const userId = state.userId;
   try {
     const msgInList = state.messages.find((m) => m.id === id);
     const msgInFav = state.favorites.find((f) => f.id === id);
@@ -613,9 +575,8 @@ async function handleToggleFavorite(id) {
     const newStatus = !isCurrentlyFav;
 
     const res = await apiToggleFavorite(id, newStatus);
-    const updatedMsg = res && res.message ? res.message : null;
-    updateSingleMessageFavorite(id, newStatus, updatedMsg);
-    await loadFavorites();
+    if (!state.isAuthenticated || state.userId !== userId) return;
+    await applyFavorite(res);
     showToast(newStatus ? '已添加收藏' : '已取消收藏');
   } catch (error) {
     showToast('收藏操作失败');
@@ -635,22 +596,34 @@ async function handleDeleteMessage(id) {
 
 const groupControls = new GroupControls({
   onChange: () => switchTab(state.currentTab, state.currentGroup),
-  onMessageMoved: applyMessageGroup,
+  onMessageMoved: applyMessageChange,
   onToast: showToast,
   onConfirm: showConfirmModal
 });
 
+// 主列表和清空共用分组范围，收藏列表仍独立查询全部收藏。
+function getMessageFilters() {
+  const all = state.currentGroup === 'all';
+  return {
+    groupId: all && hideGrouped.checked ? 'ungrouped' : state.currentGroup,
+    excludeFavorites: all && hideFavorites.checked,
+    keyword: state.searchKeyword,
+    category: state.searchCategory
+  };
+}
+
 function getViewKey() {
-  return JSON.stringify([state.userId, state.currentGroup, state.searchKeyword, state.searchCategory]);
+  return JSON.stringify([state.userId, state.currentTab, getMessageFilters()]);
 }
 
 async function refreshGroupView({ scrollBottom = true, preserveHistory = false } = {}) {
   if (!state.isAuthenticated) return;
+  renderMessageFilters();
   await Promise.all([loadInitialMessages({ scrollBottom, preserveHistory }), loadFavorites()]);
 }
 
 async function receiveMessage(message, { isLocal = false } = {}) {
-  if (!state.messages.some((item) => item.id === message.id) && matchesCurrentSearch(message)) {
+  if (!state.messages.some((item) => item.id === message.id) && matchesMessageList(message)) {
     state.messages.push(message);
     if (state.currentTab === 'messages') state.searchTotal += 1;
     appendSingleMessage(message, { isLocal });
@@ -662,16 +635,9 @@ async function receiveMessage(message, { isLocal = false } = {}) {
 async function refreshMessageCounts({ updatePagination = false } = {}) {
   const viewKey = getViewKey();
   try {
-    const data = await fetchMessages({
-      limit: 1,
-      keyword: state.searchKeyword,
-      category: state.searchCategory,
-      groupId: state.currentGroup
-    });
+    const data = await fetchMessages({ ...getMessageFilters(), limit: 1 });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
-    state.totalMessages = data.totalMessages;
-    state.totalFavorites = data.totalFavorites;
-    state.counts = data.counts;
+    applyMessageCounts(data);
     if (state.currentTab === 'messages') {
       state.searchTotal = data.total;
       if (updatePagination) {
@@ -686,9 +652,22 @@ async function refreshMessageCounts({ updatePagination = false } = {}) {
   }
 }
 
+let countedGroupId = null;
+
+function applyMessageCounts(data) {
+  countedGroupId = getMessageFilters().groupId;
+  state.totalMessages = data.totalMessages;
+  state.totalFavorites = data.totalFavorites;
+  state.counts = data.counts;
+}
+
 function applyClearedMessages(data) {
   const removedIds = new Set(data.ids);
   state.messages = state.messages.filter((message) => !removedIds.has(message.id));
+  if (!state.messages.length) {
+    state.messagePageCursor = null;
+    state.hasMoreMessages = false;
+  }
   if (window.ImageCache) {
     for (const id of removedIds) window.ImageCache.deleteThumbnail(state.userId, id);
     updateCacheButtonDisplay();
@@ -702,23 +681,17 @@ async function loadInitialMessages({ scrollBottom = true, preserveHistory = fals
   renderMessages();
 
   try {
-    const data = await fetchMessages({
-      keyword: state.searchKeyword,
-      category: state.searchCategory,
-      groupId: state.currentGroup
-    });
+    const data = await fetchMessages(getMessageFilters());
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     const page = data.messages || [];
     if (preserveHistory) {
-      const messages = new Map(state.messages.filter(matchesCurrentSearch).map((message) => [message.id, message]));
+      const messages = new Map(state.messages.filter(matchesMessageList).map((message) => [message.id, message]));
       for (const message of page) messages.set(message.id, message);
       state.messages = [...messages.values()].sort((a, b) => a.timestamp - b.timestamp);
     } else {
       state.messages = page;
     }
-    state.totalMessages = data.totalMessages;
-    state.totalFavorites = data.totalFavorites;
-    state.counts = data.counts;
+    applyMessageCounts(data);
     if (!preserveHistory || !state.messagePageCursor) {
       state.hasMoreMessages = Boolean(data.hasMore);
       state.messagePageCursor = page[0] || null;
@@ -758,11 +731,9 @@ async function loadOlderMessages() {
 
   try {
     const data = await fetchMessages({
+      ...getMessageFilters(),
       before: cursor.timestamp,
-      beforeId: cursor.id,
-      keyword: state.searchKeyword,
-      category: state.searchCategory,
-      groupId: state.currentGroup
+      beforeId: cursor.id
     });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     const existingIds = new Set(state.messages.map((message) => message.id));
@@ -1172,6 +1143,44 @@ if (dropZone) {
 // ========== 搜索与分类浏览控制器 ==========
 let searchDebounceTimer = null;
 
+function filterStorageKey(input) {
+  return `${STORAGE_KEYS.MESSAGE_FILTERS}:${state.userId || ''}:${input.id}`;
+}
+
+function renderMessageFilters() {
+  const visible = state.currentTab === 'messages' && state.currentGroup === 'all';
+  messageFilters.hidden = !visible;
+  if (!visible) messageFilters.open = false;
+  const count = Number(hideFavorites.checked) + Number(hideGrouped.checked);
+  messageFilters.classList.toggle('active', count > 0);
+  filterCount.classList.toggle('hidden', count === 0);
+  filterCount.textContent = count;
+}
+
+function isFilteringAllMessages() {
+  return state.currentTab === 'messages' && state.currentGroup === 'all' &&
+    (hideFavorites.checked || hideGrouped.checked);
+}
+
+messageFilters.addEventListener('change', ({ target }) => {
+  localStorage.setItem(filterStorageKey(target), String(target.checked));
+  renderMessageFilters();
+  loadInitialMessages();
+});
+
+function closeFiltersOutside(event) {
+  if (!messageFilters.contains(event.target)) messageFilters.open = false;
+}
+
+document.addEventListener('click', closeFiltersOutside);
+document.addEventListener('focusin', closeFiltersOutside);
+messageFilters.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && messageFilters.open) {
+    messageFilters.open = false;
+    messageFilters.querySelector('summary').focus();
+  }
+});
+
 function hasActiveFilter() {
   const hasKw = Boolean(state.searchKeyword && state.searchKeyword.trim());
   const hasCat = Boolean(state.searchCategory && state.searchCategory !== 'all');
@@ -1180,13 +1189,20 @@ function hasActiveFilter() {
 
 function updateSearchResultCount() {
   if (!searchResultCount) return;
-  if (!hasActiveFilter()) {
+  if (!hasActiveFilter() && !isFilteringAllMessages()) {
     searchResultCount.classList.add('hidden');
     return;
   }
   const count = state.searchTotal || 0;
   searchResultCount.textContent = `共 ${count} 条`;
   searchResultCount.classList.remove('hidden');
+}
+
+function matchesMessageList(msg) {
+  const { groupId, excludeFavorites } = getMessageFilters();
+  if (excludeFavorites && msg.favorite) return false;
+  if (groupId === 'ungrouped' && msg.groupId) return false;
+  return matchesCurrentSearch(msg);
 }
 
 // 注意：本函数与服务端 src/storage.js 的 isVideoMessage/matchesKeyword 存在等价实现，修改时需同步
@@ -1298,9 +1314,7 @@ if (searchInput) {
 
   searchInput.addEventListener('blur', () => {
     setTimeout(() => {
-      if (!hasActiveFilter() && (!searchBarPanel || !searchBarPanel.contains(document.activeElement))) {
-        if (searchBarPanel) searchBarPanel.classList.remove('is-expanded');
-      }
+      if (!searchPillsRow.contains(document.activeElement)) updateSearchPanelExpansion();
     }, 200);
   });
 
@@ -1350,14 +1364,23 @@ tabs.forEach((tab) => {
 });
 
 // ========== 清空未收藏消息 ==========
+function getClearScope() {
+  const { groupId } = getMessageFilters();
+  let scope = '所有消息';
+  if (groupId === 'ungrouped') scope = '未分组';
+  else if (groupId !== 'all') scope = state.groups.find((group) => group.id === groupId).name;
+  // 切换范围后加载失败时，旧计数不能用于确认清空。
+  const clearableCount = groupId === countedGroupId ? Math.max(0, state.totalMessages - state.totalFavorites) : null;
+  return { groupId, scope, clearableCount };
+}
+
 if (clearAllBtn) {
   clearAllBtn.addEventListener('click', () => {
-    const groupId = state.currentGroup;
-    const scope = groupId === 'all' ? '所有消息' : state.groups.find((group) => group.id === groupId).name;
-    const favoriteTotal = state.totalFavorites;
-    const clearableCount = Math.max(0, state.totalMessages - favoriteTotal);
+    const { groupId, scope, clearableCount } = getClearScope();
+    if (!clearableCount) return;
+    const groupHint = groupId === 'ungrouped' ? '已分组的消息全部保留。' : '清空范围内受分组保护的未收藏消息也会被删除。';
     showConfirmModal(
-      `确定清空「${scope}」的未收藏消息？\n将删除 ${clearableCount} 条消息，保留 ${favoriteTotal} 条收藏。搜索和类型筛选不影响清空范围。`,
+      `确定清空「${scope}」的未收藏消息？\n将删除 ${clearableCount} 条消息，保留范围内的 ${state.totalFavorites} 条收藏。搜索和类型筛选不影响清空范围。`,
       async () => {
         try {
           const res = await apiClearAll(groupId);
@@ -1369,7 +1392,7 @@ if (clearAllBtn) {
         }
       },
       {
-        hint: '清空范围内受分组保护的未收藏消息也会被删除。关联附件与分享链接会一并删除，此操作不可撤销。'
+        hint: `${groupHint}被删除消息的附件与分享链接会一并删除，此操作不可撤销。`
       }
     );
   });
@@ -1443,6 +1466,7 @@ function logout(showMessage = true) {
   state.currentGroup = 'all';
   groupControls.close();
   groupControls.render();
+  countedGroupId = null;
   state.totalMessages = 0;
   state.totalFavorites = 0;
   state.counts = { messages: 0, favorites: 0, groups: {} };
@@ -1475,6 +1499,10 @@ function checkLoginExpiration() {
 
 // ========== 应用登录与初始化流 ==========
 function enterApp() {
+  for (const input of [hideFavorites, hideGrouped]) {
+    input.checked = localStorage.getItem(filterStorageKey(input)) === 'true';
+  }
+  renderMessageFilters();
   endBootState();
   if (authSection) authSection.classList.add('hidden');
   if (chatSection) chatSection.classList.remove('hidden');
@@ -1557,7 +1585,7 @@ initSocketConnection({
   onNewMessage: (msg) => {
     const isLocal = msg.sourceClientId === getClientId();
     if (!isLocal) {
-      showToast(matchesCurrentSearch(msg) ? '收到新消息' : '收到新消息（不符合当前筛选条件）');
+      showToast(matchesMessageList(msg) ? '收到新消息' : '收到新消息（不符合当前筛选条件）');
     }
     receiveMessage(msg, { isLocal });
   },
@@ -1566,23 +1594,25 @@ initSocketConnection({
     applyClearedMessages(data);
     refreshGroupView({ scrollBottom: false, preserveHistory: true });
   },
-  onFavoriteMessage: (data) => {
-    updateSingleMessageFavorite(data.id, data.favorite, data.message);
-    loadFavorites();
-  },
+  onFavoriteMessage: applyFavorite,
   onRemarkMessage: (data) => {
     updateSingleMessageRemark(data.id, data.remark);
     if (hasActiveFilter()) refreshGroupView({ scrollBottom: false, preserveHistory: true });
   },
   onGroupsUpdated: (data) => {
-    groupControls.apply(data.groups, data.counts);
+    const previousGroup = state.currentGroup;
     const groupIds = new Set(data.groups.map((group) => group.id));
+    const groupRemoved = state.groups.some((group) => !groupIds.has(group.id));
+    groupControls.apply(data.groups, data.counts);
     for (const message of [...state.messages, ...state.favorites]) {
       if (!groupIds.has(message.groupId)) message.groupId = null;
     }
-    refreshGroupView({ scrollBottom: false, preserveHistory: true });
+    // 当前分组被删除或整组转回未分组时，旧游标会跳过新进入列表的历史消息。
+    const resetPage = previousGroup !== state.currentGroup ||
+      (groupRemoved && getMessageFilters().groupId === 'ungrouped');
+    refreshGroupView({ scrollBottom: false, preserveHistory: !resetPage });
   },
-  onMessageGroup: applyMessageGroup,
+  onMessageGroup: applyMessageChange,
   onUploadLimit: renderUploadLimit,
   onShareConfig: (config) => shareModal.applyConfig(config),
   onAuthError: () => {

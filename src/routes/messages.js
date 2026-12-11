@@ -58,7 +58,8 @@ router.get('/', requireAuth, validateGroup('query', true), (req, res) => {
   const limit = Number(req.query.limit);
   const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
   const category = typeof req.query.category === 'string' ? req.query.category.trim() : 'all';
-  const page = getMessagesPage({ before, beforeId, limit, userId, keyword, category, groupId: req.groupId });
+  const excludeFavorites = req.query.excludeFavorites === 'true';
+  const page = getMessagesPage({ before, beforeId, limit, userId, keyword, category, groupId: req.groupId, excludeFavorites });
 
   const state = getUserState(userId);
   const scopedMessages = filterMessages(state.messages, { groupId: req.groupId });
