@@ -16,6 +16,8 @@ export function createMessageElement(msg, {
   onToggleFavorite,
   onMoveGroup,
   onDelete,
+  messageActions = [],
+  onToggleSelection,
   onToast,
   imageObserver
 } = {}) {
@@ -34,6 +36,14 @@ export function createMessageElement(msg, {
   timeEl.className = 'message-time';
   timeEl.textContent = utils ? utils.formatTime(msg.timestamp) : new Date(msg.timestamp).toLocaleString();
   headerEl.appendChild(timeEl);
+
+  const choice = document.createElement('label');
+  choice.className = 'message-choice';
+  choice.innerHTML = '<input type="checkbox"><span></span>';
+  const checkbox = choice.querySelector('input');
+  checkbox.setAttribute('aria-label', `选择 ${timeEl.textContent} 的消息`);
+  checkbox.addEventListener('change', () => onToggleSelection(msg.id));
+  headerEl.appendChild(choice);
 
   // 分享按钮放在头部右侧
   const shareBtn = document.createElement('button');
@@ -339,6 +349,7 @@ export function createMessageElement(msg, {
   actionsEl.appendChild(groupBtn);
 
   actionsEl.appendChild(favoriteBtn);
+  actionsEl.append(...messageActions);
   actionsEl.appendChild(deleteBtn);
 
   const remarkBoxEl = document.createElement('div');
@@ -362,6 +373,13 @@ export function createMessageElement(msg, {
   messageEl.appendChild(actionsEl);
 
   return messageEl;
+}
+
+export function updateMessageSelection(row, position) {
+  const choice = row.querySelector('.message-choice');
+  row.classList.toggle('selected', Boolean(position));
+  choice.querySelector('input').checked = Boolean(position);
+  choice.querySelector('span').textContent = position || '';
 }
 
 export function updateFavoriteButton(button, favorite) {

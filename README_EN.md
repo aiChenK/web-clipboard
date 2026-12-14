@@ -21,6 +21,9 @@ A cross-device clipboard synchronization tool supporting real-time synchronizati
   - Category pill filters (All / Text / Image / Video / File) with combined keyword search support
   - On All Messages, use the filter next to the search box to hide favorites, grouped messages, or both. The browser remembers each account's choices when you clear a search or reload the page.
   - With grouped messages hidden, Clear Unfavorited on All Messages and Favorites removes only ungrouped, unfavorited messages. In a specific group, it removes only that group's unfavorited messages. Keywords and type filters do not change what gets cleared.
+- **Batch Actions and Image Stitching**
+  - Select any mix of text, images, and files to move them to an existing group or Ungrouped, add or remove favorites, or delete them. Changes sync across devices signed in to the same account.
+  - The built-in Stitch Images plugin combines original images locally in your browser. Adjust the order, direction, sizing, and spacing, then copy or download the PNG.
 - **Secure Sharing**
   - Generate standalone shareable links for any message with custom passwords and expiration durations
   - Dedicated "My Shares" panel to view, copy, or revoke active share links anytime
@@ -212,7 +215,9 @@ Without migration, single-user data stays on disk but is never read.
 6. **Search & Filter**: Type keywords in the top search bar for instant search, or click category pills (Text/Image/Video/File) to browse.
 7. **Message Remarks**: Click "Remark" on a card to add or edit notes with instant multi-device sync.
 8. **Share Messages**: Click "Share" to create a link with optional passwords and expiration; manage them in "My Shares".
-9. **Manage & Logout**: Hover over message cards to delete a single message; click "Clear Unfavorited" in the footer to clear history (favorites are kept, and the confirmation dialog states how many will be deleted and kept); click "Logout" to sign out and clear saved credentials.
+9. **Batch actions** — Click "Multi-select" next to the search bar. Nothing is selected initially. Check the messages you want and choose an action from the bottom bar, under "More" on narrow screens. **Batch deletion is permanent.** Confirming deletes all selected messages and their attachments, including favorites and messages in groups that never expire. Related share links stop working.
+10. **Stitch images** — Select at least two images and no other message types, then click "Stitch Images". The preview follows your selection order. Adjust the order and layout, then copy or download the PNG. The originals stay unchanged and the app does not send the result as a message.
+11. **Manage & Logout**: Hover over message cards to delete a single message; click "Clear Unfavorited" in the footer to clear history (favorites are kept, and the confirmation dialog states how many will be deleted and kept); click "Logout" to sign out and clear saved credentials.
 
 ## Risk Warning for Sharing Feature
 

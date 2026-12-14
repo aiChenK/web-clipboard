@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Web Clipboard - 跨设备剪贴板</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/app-shell/1.9.0/style.css">
+  <link rel="stylesheet" href="/app-shell/1.10.0/style.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#f3f2ee">
   <!-- 主题引导：必须在样式之后、绘制之前同步执行，否则深色用户会看到首屏闪白 -->
-  <script src="theme.js?v=1.9.0"></script>
+  <script src="theme.js?v=1.10.0"></script>
   <!-- 首屏引导：已有本地凭证时，认证状态需要一次网络确认才可知。
        在确认前先挂 data-boot="pending" 交出引导态，避免已登录用户
        先看到登录表单再被切走（无凭证时不挂，登录表单立即渲染） -->
@@ -50,7 +50,7 @@
       </div>
       <div class="header-side">
         <span class="header-rule" aria-hidden="true"></span>
-        <span id="version" class="version-badge">v1.9.0</span>
+        <span id="version" class="version-badge">v1.10.0</span>
         <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false"
           aria-label="切换到深色模式" title="切换到深色模式"></button>
       </div>
@@ -134,6 +134,7 @@
               <label class="checkbox-label"><input type="checkbox" id="hide-grouped">隐藏已分组</label>
             </div>
           </details>
+          <button id="selection-toggle" type="button" class="btn btn-secondary btn-small" aria-pressed="false">多选</button>
         </div>
         <div class="search-pills-row" id="search-pills-row">
           <button type="button" class="search-pill active" data-category="all">全部</button>
@@ -201,6 +202,21 @@
         </div>
       </div>
 
+      <div class="selection-bar">
+        <strong id="selection-count" aria-live="polite"></strong>
+        <div id="selection-actions"></div>
+        <div id="batch-actions" class="hidden">
+          <button id="batch-more" class="btn btn-small btn-secondary" aria-controls="batch-menu" aria-expanded="false">更多 ▴</button>
+          <div id="batch-menu">
+            <button class="btn btn-small btn-secondary" data-action="move">移动分组</button>
+            <button class="btn btn-small btn-secondary" data-action="favorite">收藏</button>
+            <button class="btn btn-small btn-secondary" data-action="unfavorite">取消收藏</button>
+            <button class="btn btn-small btn-danger" data-action="delete">删除</button>
+          </div>
+        </div>
+        <button id="selection-cancel" class="btn btn-secondary btn-small">取消</button>
+      </div>
+
       <div class="status-bar">
         <div class="status-bar-left">
           <span id="current-user" class="status user-info hidden"></span>
@@ -223,6 +239,31 @@
   <div id="toast" class="toast hidden"></div>
 
   <div id="message-group-menu" class="message-group-menu" popover="manual" role="menu" aria-label="设置消息分组"></div>
+
+  <dialog id="batch-dialog" class="modal-content" aria-labelledby="batch-title">
+    <form id="batch-form">
+      <h3 id="batch-title" class="modal-title"></h3>
+      <select id="batch-group" aria-label="目标分组"></select>
+      <p id="batch-hint" class="modal-hint"></p>
+      <div class="modal-actions">
+        <button type="button" id="batch-cancel" class="btn btn-secondary" autofocus>取消</button>
+        <button type="submit" id="batch-confirm" class="btn"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="plugin-dialog" aria-labelledby="plugin-title">
+    <header>
+      <h3 id="plugin-title"></h3>
+      <button id="plugin-back" class="btn btn-secondary btn-small" autofocus>返回</button>
+    </header>
+    <div id="plugin-panel"></div>
+    <footer>
+      <span id="plugin-notice" role="status"></span>
+      <button id="plugin-download" class="btn btn-secondary" disabled>下载 PNG</button>
+      <button id="plugin-copy" class="btn btn-primary" disabled>复制图片</button>
+    </footer>
+  </dialog>
 
   <div id="group-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="group-modal-title">
     <form id="group-form" class="modal-content group-modal-content">
@@ -361,9 +402,9 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="utils.js?v=1.9.0"></script>
-  <script src="cache.js?v=1.9.0"></script>
-  <script type="module" src="/app-shell/1.9.0/app.js"></script>
+  <script src="utils.js?v=1.10.0"></script>
+  <script src="cache.js?v=1.10.0"></script>
+  <script type="module" src="/app-shell/1.10.0/app.js"></script>
 </body>
 
 </html>

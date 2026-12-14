@@ -249,7 +249,11 @@ async function deleteAllShares() {
 }
 
 // 根据消息 ID 删除所有相关分享
-async function deleteSharesByMessageId(messageId, userId = null) {
+function deleteSharesByMessageId(messageId, userId = null) {
+  return deleteSharesByMessageIds(new Set([messageId]), userId);
+}
+
+async function deleteSharesByMessageIds(messageIds, userId = null) {
   try {
     const entries = await fs.readdir(SHARE_DIR).catch((error) => {
       if (error && error.code === 'ENOENT') return [];
@@ -264,7 +268,7 @@ async function deleteSharesByMessageId(messageId, userId = null) {
       const shareId = filename.slice(0, -5);
       const share = await loadShare(shareId);
 
-      if (share && share.messageId === messageId) {
+      if (share && messageIds.has(share.messageId)) {
         // 如果指定了 userId，只删除该用户的分享
         if (userId === null || share.userId === userId) {
           await deleteShare(shareId);
@@ -274,7 +278,7 @@ async function deleteSharesByMessageId(messageId, userId = null) {
     }
 
     if (removedCount > 0) {
-      console.log(`已删除消息 ${messageId} 的 ${removedCount} 个分享`);
+      console.log(`已删除 ${messageIds.size} 条消息关联的 ${removedCount} 个分享`);
     }
   } catch (error) {
     console.error('删除消息相关分享失败:', error);
@@ -374,6 +378,7 @@ module.exports = {
   getShareContent,
   cleanupExpiredShares,
   deleteSharesByMessageId,
+  deleteSharesByMessageIds,
   deleteSharesByUser,
   deleteAllShares,
   getShareList,

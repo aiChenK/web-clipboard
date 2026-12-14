@@ -32,6 +32,7 @@ export function initSocketConnection(callbacks = {}) {
     onNewMessage,
     onDeleteMessage,
     onClearMessages,
+    onBatchMessages,
     onFavoriteMessage,
     onRemarkMessage,
     onGroupsUpdated,
@@ -81,6 +82,11 @@ export function initSocketConnection(callbacks = {}) {
   socket.on('messages-clear', (data) => {
     if (!state.isAuthenticated) return;
     if (onClearMessages) onClearMessages(data);
+  });
+
+  socket.on('messages-batch', ({ sourceSocketId, ...result }) => {
+    if (sourceSocketId && sourceSocketId === socket.id) return;
+    if (state.isAuthenticated) onBatchMessages(result);
   });
 
   socket.on('message-favorite', (data) => {

@@ -111,6 +111,11 @@ const socketHelper = {
     }
   },
 
+  broadcastBatch(userId, result, sourceSocketId) {
+    const target = userId ? this.io.to(userId) : this.io;
+    target.emit('messages-batch', { ...result, sourceSocketId });
+  },
+
   broadcastUploadLimit(maxSizeMiB) {
     this.io.emit('upload-limit', maxSizeMiB);
   },

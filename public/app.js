@@ -9,6 +9,9 @@ import {
   STORAGE_KEYS
 } from './js/config.js';
 
+import { BatchActions } from './js/batch-actions.js';
+import { MessageSelection } from './js/selection.js';
+import { PluginManager } from './js/plugin-manager.js';
 import { state } from './js/state.js';
 import { getClientId } from './js/client.js';
 
@@ -22,6 +25,7 @@ import {
   uploadMediaWithProgress,
   toggleFavorite as apiToggleFavorite,
   deleteMessage as apiDeleteMessage,
+  batchMessages,
   clearAllMessages as apiClearAll
 } from './js/api.js';
 
@@ -52,6 +56,7 @@ import {
 import {
   createMessageElement,
   updateFavoriteButton,
+  updateMessageSelection,
   updateMessageGroupLabel
 } from './js/components/message-item.js';
 
@@ -296,6 +301,7 @@ function renderMessages({ scrollBottom = false } = {}) {
   revokeBlobUrls(messagesList);
   messagesList.innerHTML = '';
   messagesList.appendChild(fragment);
+  if (selection && state.currentTab === 'messages') markSelectedRows();
   updateMessageCount();
 
   if (scrollBottom) {
@@ -321,13 +327,152 @@ function appendSingleMessage(msg, { isLocal = false } = {}) {
   }
 }
 
+// ========== 当前视图的有序多选 ==========
+let selection = null;
+const selectionToggle = document.getElementById('selection-toggle');
+const cancelSelection = document.getElementById('selection-cancel');
+const batchActions = new BatchActions(submitBatch);
+const pluginManager = new PluginManager({
+  getSelection: () => syncMessageActions(),
+  getMessage: findActiveMessage,
+  getViewKey,
+  onSelectionDone: () => exitSelection(),
+  onToast: showToast
+});
+
+selectionToggle.addEventListener('click', () => {
+  if (selection) return exitSelection();
+  groupControls.closeMoveMenu();
+  selection = new MessageSelection(getViewKey());
+  chatSection.classList.add('selecting');
+  selectionToggle.setAttribute('aria-pressed', 'true');
+  syncMessageActions(true);
+});
+
+cancelSelection.addEventListener('click', () => exitSelection());
+
+function toggleSelection(id) {
+  selection.toggle(id);
+  syncMessageActions(true);
+}
+
+function activeMessages() {
+  return state.currentTab === 'favorites' ? state.favorites : state.messages;
+}
+
+function findActiveMessage(id) {
+  return activeMessages().find((message) => message.id === id);
+}
+
+function activeList() {
+  return state.currentTab === 'favorites' ? favoritesList : messagesList;
+}
+
+function markSelectedRows() {
+  const positions = new Map([...selection.ids].map((id, i) => [id, i + 1]));
+  for (const row of activeList().querySelectorAll('.message')) {
+    const position = positions.get(row.dataset.id);
+    if (position || row.classList.contains('selected')) updateMessageSelection(row, position);
+  }
+}
+
+function checkActionView() {
+  if (selection && selection.viewKey !== getViewKey()) exitSelection(false);
+  if (pluginManager.isOpen && pluginManager.current.viewKey !== getViewKey()) pluginManager.close();
+}
+
+// 刷新成功或明确收到移除事件后再求交集。执行入口也用这次快照复核。
+function syncMessageActions(changed = false) {
+  checkActionView();
+  if (!selection) {
+    const id = pluginManager.current?.messageId;
+    if (id && !findActiveMessage(id)) {
+      pluginManager.close();
+      selectionToggle.focus();
+      showToast('消息已变化，请重新确认');
+    }
+    return;
+  }
+  const { messages, missing } = selection.reconcile(activeMessages());
+  if (missing) {
+    pluginManager.close();
+    batchActions.close();
+    showToast('所选消息已变化，请重新确认');
+  }
+  batchActions.render(messages);
+  const input = messages.map(({ id, type }) => ({ id, type }));
+  if (changed || missing) {
+    markSelectedRows();
+    document.getElementById('selection-count').textContent = `已选 ${messages.length} 条`;
+    pluginManager.renderSelectionActions(input);
+    if (missing && document.activeElement === document.body) cancelSelection.focus();
+  }
+  if (!missing) return input;
+}
+
+function exitSelection(restoreFocus = true) {
+  if (!selection) return;
+  selection = null;
+  batchActions.render([]);
+  pluginManager.close();
+  chatSection.classList.remove('selecting');
+  selectionToggle.setAttribute('aria-pressed', 'false');
+  for (const row of chatSection.querySelectorAll('.message.selected')) updateMessageSelection(row);
+  if (restoreFocus) selectionToggle.focus();
+}
+
+async function submitBatch(action, groupId) {
+  const input = syncMessageActions();
+  if (!input?.length) return;
+  const current = selection;
+  const userId = state.userId;
+  const countEl = document.getElementById('selection-count');
+  countEl.textContent = '正在处理…';
+  chatSection.inert = true;
+  let result;
+  try {
+    result = await batchMessages(action, input.map(({ id }) => id), groupId);
+  } catch (error) {
+    if (selection === current) {
+      countEl.textContent = `已选 ${selection.ids.size} 条`;
+      showToast(error.message);
+    }
+    return;
+  } finally {
+    chatSection.inert = false;
+  }
+  if (!state.isAuthenticated || userId !== state.userId) return;
+  if (selection === current) exitSelection();
+  applyBatch(result);
+  const count = action === 'delete' ? result.ids.length : result.messages.length;
+  const labels = { move: '已移动', favorite: '已收藏', unfavorite: '已取消收藏', delete: '已删除' };
+  showToast(count ? `${labels[action]} ${count} 条消息` : '消息状态无需更改');
+}
+
+function applyBatch(result) {
+  if (result.action === 'delete') {
+    applyClearedMessages(result);
+    return refreshGroupView({ scrollBottom: false, preserveHistory: true });
+  }
+  if (result.action !== 'move') {
+    for (const message of result.messages) {
+      window.ImageCache?.updateFavoriteStatus(state.userId, message.id, message.favorite);
+    }
+  }
+  return applyMessageChanges(result.messages);
+}
+
 function createMessageRow(msg, isFavoritesView = false) {
   return createMessageElement(msg, {
     isFavoritesView,
     searchKeyword: state.searchKeyword,
     onOpenTextViewer: (m) => textViewerModal.open(m),
-    onOpenImageViewer: (m) => imageViewerModal.open(m),
-    onOpenRemark: (m) => remarkModal.open(m),
+    messageActions: pluginManager.createMessageActions(msg),
+    onToggleSelection: toggleSelection,
+    onOpenImageViewer: (m) => selection ? toggleSelection(m.id) : imageViewerModal.open(m),
+    onOpenRemark: (m) => {
+      if (!selection) remarkModal.open(m);
+    },
     onOpenShare: (m) => shareModal.open(m),
     onMoveGroup: (m, button, focus) => groupControls.openMoveMenu(m, button, focus),
     onToggleFavorite: (id) => handleToggleFavorite(id),
@@ -338,19 +483,22 @@ function createMessageRow(msg, isFavoritesView = false) {
 }
 
 function applyMessageChange(message) {
-  const matches = matchesMessageList(message);
+  return applyMessageChanges([message]);
+}
+
+function applyMessageChanges(messages) {
   const cursor = state.messagePageCursor;
-  const inLoadedRange = !state.hasMoreMessages || !cursor || message.timestamp >= cursor.timestamp;
   const hadMessages = state.messages.length > 0;
   const hadFavorites = state.favorites.length > 0;
   const isFavoritesView = state.currentTab === 'favorites';
 
-  updateMessageInList(state.messages, messagesList, message, matches && inLoadedRange);
-  updateMessageInList(state.favorites, isFavoritesView ? favoritesList : null, message, message.favorite && matchesCurrentSearch(message));
-
-  if (!cursor || (cursor.id === message.id && !matches)) {
-    state.messagePageCursor = state.messages[0] || null;
+  for (const message of messages) {
+    const inLoadedRange = !state.hasMoreMessages || !cursor || message.timestamp >= cursor.timestamp;
+    updateMessageInList(state.messages, messagesList, message, inLoadedRange && matchesMessageList(message));
+    updateMessageInList(state.favorites, isFavoritesView ? favoritesList : null, message, message.favorite && matchesCurrentSearch(message));
   }
+  state.messagePageCursor = state.messages[0] || null;
+  if (selection || pluginManager.isOpen) syncMessageActions();
   if (isFavoritesView) {
     state.searchTotal = state.favorites.length;
     if (hadFavorites && !state.favorites.length) renderFavorites();
@@ -416,6 +564,7 @@ function removeSingleMessage(id) {
   state.messages = state.messages.filter((m) => m.id !== id);
   state.favorites = state.favorites.filter((m) => m.id !== id);
 
+  if (selection || pluginManager.isOpen) syncMessageActions();
   const removed = removedMessage || removedFavorite;
   if (removed && !(getMessageFilters().groupId === 'ungrouped' && removed.groupId)) {
     state.totalMessages = Math.max(state.totalMessages - 1, 0);
@@ -542,6 +691,7 @@ function renderFavorites() {
   revokeBlobUrls(favoritesList);
   favoritesList.innerHTML = '';
   favoritesList.appendChild(fragment);
+  if (selection && state.currentTab === 'favorites') markSelectedRows();
 }
 
 async function loadFavorites() {
@@ -559,6 +709,7 @@ async function loadFavorites() {
     updateMessageCount();
     updateSearchResultCount();
     if (state.currentTab === 'favorites') {
+      syncMessageActions();
       renderFavorites();
     }
   } catch (error) {
@@ -664,10 +815,10 @@ function applyMessageCounts(data) {
 function applyClearedMessages(data) {
   const removedIds = new Set(data.ids);
   state.messages = state.messages.filter((message) => !removedIds.has(message.id));
-  if (!state.messages.length) {
-    state.messagePageCursor = null;
-    state.hasMoreMessages = false;
-  }
+  state.favorites = state.favorites.filter((message) => !removedIds.has(message.id));
+  syncMessageActions();
+  state.messagePageCursor = state.messages[0] || null;
+  if (!state.messages.length) state.hasMoreMessages = false;
   if (window.ImageCache) {
     for (const id of removedIds) window.ImageCache.deleteThumbnail(state.userId, id);
     updateCacheButtonDisplay();
@@ -677,6 +828,7 @@ function applyClearedMessages(data) {
 // ========== 数据加载与分页 ==========
 async function loadInitialMessages({ scrollBottom = true, preserveHistory = false } = {}) {
   const viewKey = getViewKey();
+  checkActionView();
   state.isInitialLoading = true;
   renderMessages();
 
@@ -691,11 +843,11 @@ async function loadInitialMessages({ scrollBottom = true, preserveHistory = fals
     } else {
       state.messages = page;
     }
+    if (state.currentTab === 'messages') syncMessageActions();
     applyMessageCounts(data);
-    if (!preserveHistory || !state.messagePageCursor) {
-      state.hasMoreMessages = Boolean(data.hasMore);
-      state.messagePageCursor = page[0] || null;
-    }
+    // 批量移除后首页可能补入更早的消息，游标以合并后的首条为准。
+    state.hasMoreMessages = preserveHistory ? state.messages.length < data.total : Boolean(data.hasMore);
+    state.messagePageCursor = state.messages[0] || null;
     if (state.currentTab === 'messages') state.searchTotal = data.total;
     updateSearchResultCount();
 
@@ -1091,6 +1243,7 @@ if (fileInput) {
 
 // 粘贴文件与图片
 document.addEventListener('paste', (e) => {
+  if (pluginManager.isOpen || batchActions.dialog.open) return;
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
 
@@ -1113,6 +1266,7 @@ let dragCounter = 0;
 if (dropZone) {
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
+    if (pluginManager.isOpen || batchActions.dialog.open) return;
     dragCounter++;
     if (dropOverlay) dropOverlay.classList.remove('hidden');
   });
@@ -1133,6 +1287,7 @@ if (dropZone) {
     dragCounter = 0;
     if (dropOverlay) dropOverlay.classList.add('hidden');
 
+    if (pluginManager.isOpen || batchActions.dialog.open) return;
     const dt = e.dataTransfer;
     if (dt && dt.files && dt.files.length > 0) {
       enqueueFilesForUpload(dt.files);
@@ -1176,6 +1331,7 @@ document.addEventListener('click', closeFiltersOutside);
 document.addEventListener('focusin', closeFiltersOutside);
 messageFilters.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && messageFilters.open) {
+    event.stopPropagation();
     messageFilters.open = false;
     messageFilters.querySelector('summary').focus();
   }
@@ -1255,6 +1411,7 @@ function clearSearch() {
   state.searchKeyword = '';
   state.searchCategory = 'all';
   state.isSearchActive = false;
+  checkActionView();
 
   if (searchBarPanel) {
     searchBarPanel.classList.remove('is-expanded');
@@ -1278,6 +1435,7 @@ function executeSearch() {
   const keyword = searchInput ? searchInput.value.trim() : '';
   state.searchKeyword = keyword;
   state.isSearchActive = hasActiveFilter();
+  checkActionView();
 
   if (searchClearBtn) {
     searchClearBtn.classList.toggle('hidden', !state.isSearchActive);
@@ -1295,6 +1453,7 @@ function handleSearchInput() {
   const keyword = searchInput ? searchInput.value.trim() : '';
   state.searchKeyword = keyword;
   state.isSearchActive = hasActiveFilter();
+  checkActionView();
 
   if (searchClearBtn) {
     searchClearBtn.classList.toggle('hidden', !state.isSearchActive);
@@ -1324,6 +1483,7 @@ if (searchInput) {
       if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
       executeSearch();
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
       clearSearch();
     }
   });
@@ -1351,12 +1511,13 @@ if (searchPills) {
 function switchTab(tabName, groupId = 'all') {
   state.currentTab = tabName;
   state.currentGroup = groupId;
+  checkActionView();
   groupControls.render();
   document.querySelector('.tabs .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   document.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.classList.toggle('active', panel.dataset.panel === tabName);
   });
-  return refreshGroupView();
+  return refreshGroupView({ preserveHistory: Boolean(selection) });
 }
 
 tabs.forEach((tab) => {
@@ -1436,6 +1597,8 @@ function showAuthForm() {
 }
 
 function logout(showMessage = true) {
+  pluginManager.close();
+  exitSelection(false);
   const prevUserId = state.userId;
   revokeBlobUrls(messagesList);
   if (favoritesList) revokeBlobUrls(favoritesList);
@@ -1590,6 +1753,7 @@ initSocketConnection({
     receiveMessage(msg, { isLocal });
   },
   onDeleteMessage: removeSingleMessage,
+  onBatchMessages: applyBatch,
   onClearMessages: (data) => {
     applyClearedMessages(data);
     refreshGroupView({ scrollBottom: false, preserveHistory: true });
@@ -1607,6 +1771,7 @@ initSocketConnection({
     for (const message of [...state.messages, ...state.favorites]) {
       if (!groupIds.has(message.groupId)) message.groupId = null;
     }
+    batchActions.syncGroups();
     // 当前分组被删除或整组转回未分组时，旧游标会跳过新进入列表的历史消息。
     const resetPage = previousGroup !== state.currentGroup ||
       (groupRemoved && getMessageFilters().groupId === 'ungrouped');
@@ -1642,9 +1807,20 @@ state.on('imageProcessingChange', (count) => {
     : '';
 });
 
-// ESC 关闭所有查看器
+// 原生 dialog 自行处理 Escape，页面弹层优先于多选。
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (pluginManager.isOpen || batchActions.dialog.open || e.defaultPrevented || e.repeat) return;
+    if (batchActions.more.getAttribute('aria-expanded') === 'true') {
+      batchActions.closeMenu();
+      batchActions.more.focus();
+      return;
+    }
+    if (chatSection.inert) return;
+    if (selection && !document.querySelector('.modal:not(.hidden), .image-viewer:not(.hidden)')) {
+      exitSelection();
+      return;
+    }
     imageViewerModal.close();
     textViewerModal.close();
     remarkModal.close();
@@ -1715,15 +1891,15 @@ async function initApp() {
     console.error('初始化认证失败，降级显示登录页:', err);
     showAuthForm();
   }
+}
 
-  // 注册 PWA Service Worker
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/service-worker.js')
-        .then((reg) => reg.update().catch(() => {}))
-        .catch((err) => console.error('ServiceWorker 注册失败:', err));
-    });
-  }
+// 认证请求可能晚于 load 完成，在启动前就监听，确保新版本能安装预缓存。
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/service-worker.js')
+      .then((reg) => reg.update())
+      .catch((err) => console.error('ServiceWorker 注册或更新失败:', err));
+  });
 }
 
 // 启动应用

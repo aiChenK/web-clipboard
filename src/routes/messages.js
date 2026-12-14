@@ -10,7 +10,7 @@ const { getUploadRoot, getUserUploadRoot } = require('../storage');
 const { uploadFields, resolveUploadAbsolute, deleteMessageFiles, removeFileIfExists } = require('../upload');
 const { toPublicMessage, UploadSizeError, persistImageContent, persistFileContent } = require('../message');
 const { createMessageId, toDateFolder, sanitizeFilename, decodeFilename, extensionFromMime, ensureDir, toPosixPath, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
-const { deleteSharesByMessageId } = require('../share');
+const { deleteSharesByMessageId, deleteSharesByMessageIds } = require('../share');
 const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
 
 const { getMessageCounts, parseGroupId, validateGroup } = require('../groups');
@@ -373,6 +373,58 @@ function downloadMessageFile(req, res) {
   }
 }
 
+// 整批校验通过后才改动当前用户的消息，避免缺项时只处理部分选择。
+router.post('/batch', requireAuth, async (req, res) => {
+  const { action, ids, groupId } = req.body || {};
+  if (!['move', 'favorite', 'unfavorite', 'delete'].includes(action)) {
+    return res.status(400).json({ error: '不支持的批量操作' });
+  }
+  if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === 'string' && id.trim())) {
+    return res.status(400).json({ error: '请选择有效的消息' });
+  }
+  const userId = req.userId;
+  const state = getUserState(userId);
+  if (action === 'move' && groupId !== null && !state.groups.some((group) => group.id === groupId)) {
+    return res.status(400).json({ error: '请选择有效分组或未分组' });
+  }
+
+  const selected = new Set(ids);
+  const messages = state.messages.filter((message) => selected.has(message.id));
+  if (messages.length !== selected.size) {
+    return res.status(409).json({ error: '所选消息已变化，请刷新后重试' });
+  }
+
+  let result;
+  if (action === 'delete') {
+    state.messages = state.messages.filter((message) => !selected.has(message.id));
+    state.lastActivity = Date.now();
+    result = { action, ids: [...selected] };
+  } else {
+    const changed = [];
+    for (const message of messages) {
+      if (action === 'move') {
+        if (message.groupId === groupId) continue;
+        message.groupId = groupId;
+      } else {
+        const favorite = action === 'favorite';
+        if (Boolean(message.favorite) === favorite) continue;
+        message.favorite = favorite;
+      }
+      changed.push(toPublicMessage(message, userId));
+    }
+    result = { action, messages: changed };
+    if (!changed.length) return res.json(result);
+  }
+
+  schedulePersist(userId);
+  req.app.get('io').broadcastBatch(userId, result, req.get('x-source-socket-id'));
+  if (action === 'delete') {
+    await deleteSharesByMessageIds(selected, userId);
+    for (const message of messages) await deleteMessageFiles(message, userId);
+  }
+  res.json(result);
+});
+
 // 删除消息
 router.delete('/:id', requireAuth, async (req, res) => {
   const userId = req.userId;
@@ -415,7 +467,7 @@ router.post('/clear', requireAuth, validateGroup('body', true), async (req, res)
   await Promise.allSettled(removedMessages.map((msg) => deleteMessageFiles(msg, userId)));
 
   // 删除被清空消息的所有相关分享
-  await Promise.allSettled(removedMessages.map((msg) => deleteSharesByMessageId(msg.id, userId)));
+  await deleteSharesByMessageIds(removedIds, userId);
 
   req.app.get('io').broadcastClear(userId, { favoriteCount, groupId: req.groupId, ids: [...removedIds] });
 

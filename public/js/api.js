@@ -332,16 +332,31 @@ export async function reorderGroups(groupIds) {
   return data;
 }
 
+export async function batchMessages(action, ids, groupId) {
+  const response = await authFetch('/api/messages/batch', {
+    method: 'POST',
+    headers: messageActionHeaders(),
+    body: JSON.stringify({ action, ids, groupId })
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || '批量操作失败');
+  return data;
+}
+
 export async function moveMessageToGroup(id, groupId) {
-  const socketId = getSocket()?.id;
-  const headers = { 'Content-Type': 'application/json' };
-  if (socketId) headers['x-source-socket-id'] = socketId;
   const response = await authFetch(`/api/messages/${encodeURIComponent(id)}/group`, {
     method: 'PATCH',
-    headers,
+    headers: messageActionHeaders(),
     body: JSON.stringify({ groupId })
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || '移动消息失败');
   return data;
+}
+
+function messageActionHeaders() {
+  const socketId = getSocket()?.id;
+  const headers = { 'Content-Type': 'application/json' };
+  if (socketId) headers['x-source-socket-id'] = socketId;
+  return headers;
 }

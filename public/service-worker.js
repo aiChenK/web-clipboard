@@ -1,5 +1,5 @@
 // 页面和模块按这一修订号整批更新。
-const REVISION = '1.9.0';
+const REVISION = '1.10.0';
 const CACHE_NAME = `web-clipboard-v${REVISION}`;
 const APP_SHELL = `/app-shell/${REVISION}`;
 const ASSETS = [
@@ -22,6 +22,11 @@ const ASSETS = [
   `${APP_SHELL}/js/client.js`,
   `${APP_SHELL}/js/api.js`,
   `${APP_SHELL}/js/socket.js`,
+  `${APP_SHELL}/js/selection.js`,
+  `${APP_SHELL}/js/batch-actions.js`,
+  `${APP_SHELL}/js/plugin-manager.js`,
+  `${APP_SHELL}/js/plugins/image-stitch/index.js`,
+  `${APP_SHELL}/js/plugins/image-stitch/stitch.js`,
   `${APP_SHELL}/js/media/image-process.js`,
   `${APP_SHELL}/js/media/clipboard.js`,
   `${APP_SHELL}/js/components/message-item.js`,

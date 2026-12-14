@@ -62,6 +62,7 @@ export class GroupControls {
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.dragState?.active) {
+        event.preventDefault();
         this.finishDrag(true);
       }
     });
