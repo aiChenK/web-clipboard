@@ -9,6 +9,7 @@ import {
   STORAGE_KEYS
 } from './js/config.js';
 
+import { CollectionModal } from './js/components/collection-modal.js';
 import { BatchActions } from './js/batch-actions.js';
 import { MessageSelection } from './js/selection.js';
 import { PluginManager } from './js/plugin-manager.js';
@@ -97,9 +98,13 @@ const searchBarPanel = document.getElementById('search-bar-panel');
 const searchInput = document.getElementById('search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchPillsRow = document.getElementById('search-pills-row');
-const searchPills = document.querySelectorAll('.search-pill');
+const searchPills = searchPillsRow.querySelectorAll('.search-pill');
 const searchResultCount = document.getElementById('search-result-count');
 const messageFilters = document.getElementById('message-filters');
+const messageSource = messageFilters.querySelector('form').elements.source;
+const sourceTag = document.getElementById('source-tag');
+const collectionTag = document.getElementById('collection-tag');
+let selectedCollection = null;
 const filterCount = document.getElementById('filter-count');
 const hideFavorites = document.getElementById('hide-favorites');
 const hideGrouped = document.getElementById('hide-grouped');
@@ -114,6 +119,8 @@ const loginDurationSelect = document.getElementById('login-duration-select');
 
 let expireCheckInterval = null;
 let toastTimeout = null;
+let uploadNotice = null;
+let uploadRefreshTimer;
 
 // ========== 提示与通知 ==========
 export function showToast(message) {
@@ -150,7 +157,22 @@ const shareModal = new ShareModal({
   onCreationDisabledChange: (disabled) => chatSection.classList.toggle('share-creation-disabled', disabled)
 });
 
+const collectionModal = new CollectionModal({
+  onToast: showToast,
+  onCloseList: () => shareListModal.close(),
+  onView: (record) => {
+    clearSearch(false);
+    selectedCollection = record;
+    messageSource.value = 'collection';
+    state.isSearchActive = true;
+    searchClearBtn?.classList.remove('hidden');
+    updateSearchPanelExpansion();
+    switchTab('messages');
+  }
+});
+
 const shareListModal = new ShareListModal({
+  collection: collectionModal,
   onToast: showToast
 });
 
@@ -700,6 +722,8 @@ async function loadFavorites() {
     const data = await fetchFavorites({
       keyword: state.searchKeyword,
       category: state.searchCategory,
+      source: messageSource.value,
+      collectionId: selectedCollection?.id,
       groupId: state.currentGroup
     });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
@@ -754,8 +778,10 @@ const groupControls = new GroupControls({
 
 // 主列表和清空共用分组范围，收藏列表仍独立查询全部收藏。
 function getMessageFilters() {
-  const all = state.currentGroup === 'all';
+  const all = state.currentGroup === 'all' && !selectedCollection;
   return {
+    source: messageSource.value,
+    collectionId: selectedCollection?.id,
     groupId: all && hideGrouped.checked ? 'ungrouped' : state.currentGroup,
     excludeFavorites: all && hideFavorites.checked,
     keyword: state.searchKeyword,
@@ -780,7 +806,15 @@ async function receiveMessage(message, { isLocal = false } = {}) {
     appendSingleMessage(message, { isLocal });
     updateSearchResultCount();
   }
-  await refreshMessageCounts();
+  if (!message.collectionSource) return refreshMessageCounts();
+
+  // 批量投递时逐条显示消息，合并连续的计数和管理列表查询。
+  clearTimeout(uploadRefreshTimer);
+  uploadRefreshTimer = setTimeout(() => {
+    if (!state.isAuthenticated) return;
+    refreshMessageCounts();
+    if (collectionModal.list.offsetHeight) collectionModal.loadList();
+  }, 250);
 }
 
 async function refreshMessageCounts({ updatePagination = false } = {}) {
@@ -1243,7 +1277,7 @@ if (fileInput) {
 
 // 粘贴文件与图片
 document.addEventListener('paste', (e) => {
-  if (pluginManager.isOpen || batchActions.dialog.open) return;
+  if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
 
@@ -1266,7 +1300,7 @@ let dragCounter = 0;
 if (dropZone) {
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
-    if (pluginManager.isOpen || batchActions.dialog.open) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
     dragCounter++;
     if (dropOverlay) dropOverlay.classList.remove('hidden');
   });
@@ -1287,7 +1321,7 @@ if (dropZone) {
     dragCounter = 0;
     if (dropOverlay) dropOverlay.classList.add('hidden');
 
-    if (pluginManager.isOpen || batchActions.dialog.open) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
     const dt = e.dataTransfer;
     if (dt && dt.files && dt.files.length > 0) {
       enqueueFilesForUpload(dt.files);
@@ -1303,21 +1337,41 @@ function filterStorageKey(input) {
 }
 
 function renderMessageFilters() {
-  const visible = state.currentTab === 'messages' && state.currentGroup === 'all';
-  messageFilters.hidden = !visible;
-  if (!visible) messageFilters.open = false;
-  const count = Number(hideFavorites.checked) + Number(hideGrouped.checked);
+  const visible = state.currentTab === 'messages' && state.currentGroup === 'all' && !selectedCollection;
+  hideFavorites.parentElement.classList.toggle('hidden', !visible);
+  hideGrouped.parentElement.classList.toggle('hidden', !visible);
+  const sourceActive = messageSource.value !== 'all';
+  const count = Number(sourceActive) + (visible ? Number(hideFavorites.checked) + Number(hideGrouped.checked) : 0);
   messageFilters.classList.toggle('active', count > 0);
   filterCount.classList.toggle('hidden', count === 0);
   filterCount.textContent = count;
+  document.getElementById('source-tags').classList.toggle('hidden', !sourceActive);
+  const sourceLabel = messageFilters.querySelector('input[name="source"]:checked').labels[0];
+  sourceTag.textContent = `${sourceLabel.textContent.trim()} ×`;
+  collectionTag.classList.toggle('hidden', !selectedCollection);
+  if (selectedCollection) {
+    collectionTag.textContent = `${selectedCollection.name || '未命名'} · ${selectedCollection.id.slice(0, 8)} ×`;
+  }
+  clearAllBtn.classList.toggle('hidden', sourceActive);
 }
 
 function isFilteringAllMessages() {
-  return state.currentTab === 'messages' && state.currentGroup === 'all' &&
+  return state.currentTab === 'messages' && state.currentGroup === 'all' && !selectedCollection &&
     (hideFavorites.checked || hideGrouped.checked);
 }
 
+function changeSource(source, keepOpen = false) {
+  messageSource.value = source;
+  selectedCollection = null;
+  if (!keepOpen) messageFilters.open = false;
+  renderMessageFilters();
+  executeSearch();
+}
+
+sourceTag.addEventListener('click', () => changeSource('all'));
+collectionTag.addEventListener('click', () => changeSource('collection'));
 messageFilters.addEventListener('change', ({ target }) => {
+  if (target.name === 'source') return changeSource(target.value, target.matches(':focus-visible'));
   localStorage.setItem(filterStorageKey(target), String(target.checked));
   renderMessageFilters();
   loadInitialMessages();
@@ -1340,7 +1394,7 @@ messageFilters.addEventListener('keydown', (event) => {
 function hasActiveFilter() {
   const hasKw = Boolean(state.searchKeyword && state.searchKeyword.trim());
   const hasCat = Boolean(state.searchCategory && state.searchCategory !== 'all');
-  return hasKw || hasCat;
+  return hasKw || hasCat || messageSource.value !== 'all';
 }
 
 function updateSearchResultCount() {
@@ -1364,6 +1418,9 @@ function matchesMessageList(msg) {
 // 注意：本函数与服务端 src/storage.js 的 isVideoMessage/matchesKeyword 存在等价实现，修改时需同步
 function matchesCurrentSearch(msg) {
   if (state.currentGroup !== 'all' && msg.groupId !== state.currentGroup) return false;
+  if (messageSource.value === 'self' && msg.collectionSource) return false;
+  if (messageSource.value === 'collection' && !msg.collectionSource) return false;
+  if (selectedCollection && msg.collectionSource?.id !== selectedCollection.id) return false;
   if (!hasActiveFilter()) return true;
   const category = state.searchCategory || 'all';
   const keyword = (state.searchKeyword || '').trim().toLowerCase();
@@ -1384,7 +1441,9 @@ function matchesCurrentSearch(msg) {
   if (keyword) {
     if (msg.remark && typeof msg.remark === 'string' && msg.remark.toLowerCase().includes(keyword)) return true;
     if (msg.type === 'text' && typeof msg.content === 'string' && msg.content.toLowerCase().includes(keyword)) return true;
-    if (msg.type === 'file' && msg.content && typeof msg.content.name === 'string' && msg.content.name.toLowerCase().includes(keyword)) return true;
+    const source = msg.collectionSource;
+    if (source && [source.name, source.uploaderName].some((text) => typeof text === 'string' && text.toLowerCase().includes(keyword))) return true;
+    if ((msg.type === 'file' || msg.type === 'image') && msg.content && typeof msg.content.name === 'string' && msg.content.name.toLowerCase().includes(keyword)) return true;
     return false;
   }
 
@@ -1400,7 +1459,11 @@ function updateSearchPanelExpansion() {
   }
 }
 
-function clearSearch() {
+function clearSearch(reload = true) {
+  clearTimeout(searchDebounceTimer);
+  selectedCollection = null;
+  messageSource.value = 'all';
+  renderMessageFilters();
   if (searchInput) {
     searchInput.value = '';
     searchInput.blur();
@@ -1424,11 +1487,7 @@ function clearSearch() {
     searchResultCount.classList.add('hidden');
   }
 
-  if (state.currentTab === 'messages') {
-    loadInitialMessages();
-  } else {
-    loadFavorites();
-  }
+  if (reload) executeSearch();
 }
 
 function executeSearch() {
@@ -1537,6 +1596,7 @@ function getClearScope() {
 
 if (clearAllBtn) {
   clearAllBtn.addEventListener('click', () => {
+    if (messageSource.value !== 'all') return;
     const { groupId, scope, clearableCount } = getClearScope();
     if (!clearableCount) return;
     const groupHint = groupId === 'ungrouped' ? '已分组的消息全部保留。' : '清空范围内受分组保护的未收藏消息也会被删除。';
@@ -1617,8 +1677,12 @@ function logout(showMessage = true) {
   }
 
   if (state.isSearchActive) {
-    clearSearch();
+    clearSearch(false);
   }
+  collectionModal.close();
+  shareListModal.close();
+  uploadNotice = null;
+  clearTimeout(uploadRefreshTimer);
 
   state.isAuthenticated = false;
   state.messages = [];
@@ -1747,7 +1811,15 @@ initSocketConnection({
   },
   onNewMessage: (msg) => {
     const isLocal = msg.sourceClientId === getClientId();
-    if (!isLocal) {
+    if (msg.collectionSource) {
+      const { id, name, uploaderName } = msg.collectionSource;
+      const now = Date.now();
+      const count = uploadNotice?.id === id && now - uploadNotice.time < 3000 ? uploadNotice.count + 1 : 1;
+      uploadNotice = { id, count, time: now };
+      showToast(count > 1
+        ? [name, `收到 ${count} 条新消息`].filter(Boolean).join(' · ')
+        : [msg.type === 'text' ? '收到文字' : '收到上传文件', uploaderName, name].filter(Boolean).join(' · '));
+    } else if (!isLocal) {
       showToast(matchesMessageList(msg) ? '收到新消息' : '收到新消息（不符合当前筛选条件）');
     }
     receiveMessage(msg, { isLocal });
@@ -1772,6 +1844,7 @@ initSocketConnection({
       if (!groupIds.has(message.groupId)) message.groupId = null;
     }
     batchActions.syncGroups();
+    if (collectionModal.form.offsetHeight) collectionModal.setGroups(collectionModal.fields.groupId.value);
     // 当前分组被删除或整组转回未分组时，旧游标会跳过新进入列表的历史消息。
     const resetPage = previousGroup !== state.currentGroup ||
       (groupRemoved && getMessageFilters().groupId === 'ungrouped');
@@ -1779,6 +1852,10 @@ initSocketConnection({
   },
   onMessageGroup: applyMessageChange,
   onUploadLimit: renderUploadLimit,
+  onCollectionConfig: (config) => {
+    collectionModal.applyConfig(config);
+    if (collectionModal.list.offsetHeight) collectionModal.loadList();
+  },
   onShareConfig: (config) => shareModal.applyConfig(config),
   onAuthError: () => {
     showToast('身份验证失效，请重新登录');
@@ -1825,6 +1902,7 @@ document.addEventListener('keydown', (e) => {
     textViewerModal.close();
     remarkModal.close();
     shareModal.close();
+    collectionModal.close();
     shareListModal.close();
     groupControls.close();
     const confirmModal = document.getElementById('confirm-modal');

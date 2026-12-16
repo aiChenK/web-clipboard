@@ -27,6 +27,9 @@ A cross-device clipboard synchronization tool supporting real-time synchronizati
 - **Secure Sharing**
   - Generate standalone shareable links for any message with custom passwords and expiration durations
   - Dedicated "My Shares" panel to view, copy, or revoke active share links anytime
+- **[Collect Files](#collect-files)**
+  - Create a temporary upload link. Guests can send files without an account, even while you are offline. The upload page shows only results from the current visit.
+  - Each original file becomes a separate message. Filter messages and favorites by source or search by link name or uploader nickname. Sharing a message keeps its collection details private.
 - **User Isolation & Access Control**
   - **Multiple Modes**: Support for public password-free mode, single-user password mode, and multi-user isolated mode
   - **Multi-User Isolation**: Username + password sign-in maps to an independent workspace with complete data and file isolation
@@ -124,7 +127,7 @@ npm start
 | `TEXT_MESSAGE_MAX_LENGTH` | Maximum characters per text message (v1.7.1+) | `100000` |
 | `STORAGE_ROOT` | Data root directory | `./data` |
 | `FILE_CLEANUP_INTERVAL_MINUTES` | Interval for cleaning up orphan files (minutes) | `30` |
-| `SHARE_MAX_EXPIRE_HOURS` | Maximum expiration time for shared links (hours) | `168` (7 days) |
+| `SHARE_MAX_EXPIRE_HOURS` | Maximum lifetime of share and file collection links in hours | `168` (7 days) |
 
 See [Site-wide settings](#site-wide-settings) for the settings you can edit in the admin console and their configuration precedence.
 
@@ -170,11 +173,15 @@ Open the Site-wide Settings (全站设置) section in `/admin` (v1.8.6+). Each s
 |---------|------------------|----------------|-----------------------------------|----------------------|
 | Message retention period | 168 hours (7 days) | Positive integer in hours | At the next expiration cleanup. The service checks every 5 minutes while running | `EXPIRE_HOURS` |
 | Default share lifetime | 168 hours (7 days), capped at the maximum share lifetime | 1 hour up to the current maximum share lifetime | Becomes the default when the next share is created | None |
-| Maximum share lifetime | 168 hours (7 days) | Positive integer in hours, at least as large as the default share lifetime | Caps the lifetime of the next share created | `SHARE_MAX_EXPIRE_HOURS` |
+| Maximum share and collection lifetime | 168 hours (7 days) | Positive integer in hours, at least as large as the default share lifetime | Applies to new share and collection links | `SHARE_MAX_EXPIRE_HOURS` |
 | Text message length limit | 100,000 characters | Positive integer in characters | The server uses this limit for the next text message submission | `TEXT_MESSAGE_MAX_LENGTH` |
 | Single-file upload limit | 100 MiB | 1 MiB up to the Node.js runtime limit, typically 188 MiB on 64-bit Node.js | The next form or JSON upload is checked against the actual byte size of each file. Open pages update the displayed limit in real time | None |
 | Disable new shares | Off | On or off | Immediately hides the option to create a share, and the API rejects new share requests | None |
 | Require a share password | Off | On or off | The share dialog immediately requires a password, and the API rejects new shares with a blank password | None |
+| Allow file collection | On | On or off | Turning this off blocks new links and uploads and immediately closes active collection links. Turning it back on leaves those links closed | None |
+| Require a collection password | Off | On or off | Applies to new and recreated collection links | None |
+| Item count per collection link | 50 items | Positive integer | Each text message, image, or file counts as one item. You can lower the limit when creating or recreating a link | None |
+| Total size per collection link | 500 MiB | At least 1 MiB, with a safe integer byte count | The total includes UTF-8 text bytes and original file sizes. You can lower the limit for new or recreated links | None |
 | Message page size | 30 messages | 1–100 messages | When the main page next loads its initial messages, search results, or older messages | `MESSAGE_PAGE_SIZE` |
 | Initial WebSocket sync limit | 20 messages | 1–100 messages | On the next connection in single-user mode, or the next join of the user's room in multi-user mode | `SOCKET_SYNC_LIMIT` |
 | Orphan file cleanup interval | 30 minutes | 1–35,791 minutes | Changing the interval cancels the old timer and starts a new one from the time of the save | `FILE_CLEANUP_INTERVAL_MINUTES` |
@@ -218,6 +225,18 @@ Without migration, single-user data stays on disk but is never read.
 9. **Batch actions** — Click "Multi-select" next to the search bar. Nothing is selected initially. Check the messages you want and choose an action from the bottom bar, under "More" on narrow screens. **Batch deletion is permanent.** Confirming deletes all selected messages and their attachments, including favorites and messages in groups that never expire. Related share links stop working.
 10. **Stitch images** — Select at least two images and no other message types, then click "Stitch Images". The preview follows your selection order. Adjust the order and layout, then copy or download the PNG. The originals stay unchanged and the app does not send the result as a message.
 11. **Manage & Logout**: Hover over message cards to delete a single message; click "Clear Unfavorited" in the footer to clear history (favorites are kept, and the confirmation dialog states how many will be deleted and kept); click "Logout" to sign out and clear saved credentials.
+
+### Collect Files
+
+1. Click **Collect Files** (收文件) at the bottom of the main page. Optionally add a name and instructions, choose a destination group, and adjust the limits. Links default to 24 hours, capped by the site maximum. Each account can have 10 active links. Single-user mode shares those 10 slots.
+2. Copy the link and send any access password separately. Guests can enter a nickname, type or paste text, paste images, and select or drop files. They can edit the text, preview images, or remove items before clicking **Start Sending** (开始发送). Keep the page open while sending. The recipient gets the text as a separate message they can copy. Guests can retry individual failed or canceled items. Each successful submission counts toward the limits, including duplicates.
+3. Open **My Shares → Collected Files** (我收取的) to check usage, copy a link, close it early, or create a new link from its settings. **View Content** (查看内容) shows the remaining messages for that link, including hidden favorites and grouped messages. While filtering by source, use multi-select to delete messages. Clear Unfavorited is hidden.
+
+On a phone, long-press the text area to paste or tap **Paste** (粘贴). The button requires a compatible browser and a secure context (usually HTTPS). Your device may ask for permission. If you can't paste an image, select it from your photo library or take a photo.
+
+Ended links stay in the list for seven days. Removing a record keeps the messages. Deleting a message does not restore quota. Disabling an account or deleting a destination group closes its active links. Switching between single-user and multi-user mode clears all collection links, history, and usage.
+
+**Password-free sites** — A collection password protects only the submission page. Anyone who can open a password-free main page can view and manage the content received.
 
 ## Risk Warning for Sharing Feature
 

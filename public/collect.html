@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f2ee">
+  <title>发送内容 · Web Clipboard</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app-shell/1.11.0/style.css">
+  <link rel="stylesheet" href="/collect.css">
+  <script src="/theme.js"></script>
+  <script src="/app-shell/1.11.0/utils.js"></script>
+  <script type="module" src="/collect.js"></script>
+</head>
+<body>
+  <main class="collect-page">
+    <header>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">WC</span>
+        <strong>Web Clipboard</strong>
+      </div>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换主题"></button>
+    </header>
+    <section class="collect-card">
+      <h1 id="title">发送内容</h1>
+      <p id="description"></p>
+      <p id="notice" role="status">正在读取链接…</p>
+      <button type="button" id="refresh" class="btn btn-secondary hidden">重新加载</button>
+      <form id="verify" class="hidden">
+        <label for="password">请输入访问密码</label>
+        <div class="share-link-container">
+          <input id="password" class="share-input" type="password" autocomplete="off" required>
+          <button class="btn btn-primary" type="submit">验证</button>
+        </div>
+      </form>
+      <div id="upload" class="hidden">
+        <div class="limits">
+          <span>剩余时间<strong id="time"></strong></span>
+          <span>单个文件上限<strong id="limit"></strong></span>
+          <span>还可发送<strong id="quota"></strong></span>
+        </div>
+        <div id="picker">
+          <label for="uploader">你的称呼（选填）</label>
+          <input type="text" id="uploader" class="share-input" maxlength="30" placeholder="方便收件人识别，无需登录（最多 30 字）" autocomplete="off">
+          <div id="drop">
+            <textarea id="text" class="share-input" rows="4" aria-label="文字内容" aria-describedby="text-hint" placeholder="输入或粘贴文字，也可以在这里粘贴图片"></textarea>
+            <div class="picker-actions">
+              <button id="paste" class="btn btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h5"/></svg>
+                粘贴
+              </button>
+              <button id="choose" class="btn btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l8.5-8.5a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8L14 5.8"/></svg>
+                选择文件
+              </button>
+              <button id="camera" class="btn btn-secondary" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>
+                拍照
+              </button>
+              <input type="file" id="files" multiple hidden>
+              <input type="file" id="photo" accept="image/*" capture="environment" hidden>
+            </div>
+            <p id="text-hint">文字单独计为一条，可同时选择或拖入多个文件。</p>
+            <p id="paste-error" role="status"></p>
+          </div>
+        </div>
+        <ul id="queue" aria-label="本次发送列表"></ul>
+        <footer>
+          <span id="summary" aria-live="polite">尚未添加内容</span>
+          <button type="button" id="start" class="btn btn-primary" disabled>开始发送</button>
+        </footer>
+        <p class="footnote">发送期间请保持此页面打开。重复发送会分别保存。</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

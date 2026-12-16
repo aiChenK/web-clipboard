@@ -7,11 +7,13 @@ const { getUserState, userStates, loadPersistedState, getUploadRoot, schedulePer
 const { deleteMessageFiles, getMessageFileRefs } = require('./upload');
 const { toPosixPath } = require('./utils');
 const { cleanupExpiredShares, deleteSharesByMessageId } = require('./share');
+const { cleanupCollections } = require('./collection');
 const { socketHelper } = require('./socket');
 
 let cleanupRunning = false;
 let orphanCleanupTimer;
 let orphanCleanupIntervalMinutes;
+const ORPHAN_FILE_GRACE_MS = 5 * 60 * 1000;
 
 // 清理过期数据
 async function cleanupExpiredData(userId = null) {
@@ -134,7 +136,7 @@ async function removeEmptyDirsRecursive(dirPath, isRoot = true) {
 }
 
 // 清理孤儿磁盘文件
-async function cleanupOrphanDiskFiles(userId = null) {
+async function cleanupOrphanDiskFiles(userId = null, { graceMs = ORPHAN_FILE_GRACE_MS } = {}) {
   if (cleanupRunning) return;
   cleanupRunning = true;
 
@@ -149,11 +151,19 @@ async function cleanupOrphanDiskFiles(userId = null) {
     }
 
     const allFiles = await listAllFilesRecursive(uploadRoot);
+    const now = Date.now();
     let removedCount = 0;
 
     for (const absolutePath of allFiles) {
       const relativePath = toPosixPath(path.relative(uploadRoot, absolutePath));
       if (!referenced.has(relativePath)) {
+        if (graceMs > 0) {
+          const stats = await fs.stat(absolutePath).catch((error) => {
+            if (error && error.code === 'ENOENT') return null;
+            throw error;
+          });
+          if (!stats || now - stats.mtimeMs < graceMs) continue;
+        }
         await fs.unlink(absolutePath).catch((error) => {
           if (error && error.code === 'ENOENT') return;
           throw error;
@@ -244,6 +254,7 @@ function startCleanupSchedulers() {
 
   setInterval(cleanupAllUsersExpiredData, 5 * 60 * 1000);
   scheduleOrphanFileCleanup(getSettings().fileCleanupIntervalMinutes);
+  setInterval(() => cleanupCollections().catch((error) => console.error('清理收文件历史失败:', error)), 5 * 60 * 1000);
   setInterval(cleanupExpiredShares, 5 * 60 * 1000);
   setInterval(cleanupTempUploads, 30 * 60 * 1000); // 每 30 分钟清理一次遗留临时文件
 }

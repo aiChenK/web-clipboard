@@ -57,7 +57,7 @@ export async function login(userId, password) {
 }
 
 // 分页获取消息列表（支持关键词搜索与分类筛选）
-export async function fetchMessages({ before, beforeId, limit, keyword, category, groupId, excludeFavorites } = {}) {
+export async function fetchMessages({ before, beforeId, limit, keyword, category, source, collectionId, groupId, excludeFavorites } = {}) {
   const params = new URLSearchParams();
   if (before) params.set('before', before);
   if (beforeId) params.set('beforeId', beforeId);
@@ -65,6 +65,8 @@ export async function fetchMessages({ before, beforeId, limit, keyword, category
   if (groupId && groupId !== 'all') params.set('groupId', groupId);
   if (excludeFavorites) params.set('excludeFavorites', 'true');
   if (keyword) params.set('keyword', keyword);
+  if (source && source !== 'all') params.set('source', source);
+  if (collectionId) params.set('collectionId', collectionId);
   if (category && category !== 'all') params.set('category', category);
   if (state.currentMode === 'multi' && state.userId) {
     params.set('userId', state.userId);
@@ -78,10 +80,12 @@ export async function fetchMessages({ before, beforeId, limit, keyword, category
 }
 
 // 获取收藏列表（支持关键词搜索与分类筛选）
-export async function fetchFavorites({ keyword, category, groupId } = {}) {
+export async function fetchFavorites({ keyword, category, source, collectionId, groupId } = {}) {
   const params = new URLSearchParams();
   if (groupId && groupId !== 'all') params.set('groupId', groupId);
   if (keyword) params.set('keyword', keyword);
+  if (source && source !== 'all') params.set('source', source);
+  if (collectionId) params.set('collectionId', collectionId);
   if (category && category !== 'all') params.set('category', category);
   if (state.currentMode === 'multi' && state.userId) {
     params.set('userId', state.userId);
@@ -359,4 +363,16 @@ function messageActionHeaders() {
   const headers = { 'Content-Type': 'application/json' };
   if (socketId) headers['x-source-socket-id'] = socketId;
   return headers;
+}
+
+export async function collectionRequest(path = '', method = 'GET', body) {
+  const options = { method };
+  if (body !== undefined) {
+    options.headers = { 'Content-Type': 'application/json' };
+    options.body = JSON.stringify(body);
+  }
+  const response = await authFetch(`/api/collections${path}`, options);
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || '收文件操作失败');
+  return result;
 }

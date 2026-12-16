@@ -2,6 +2,7 @@ const express = require('express');
 const { randomUUID } = require('crypto');
 const { requireAuth } = require('../middleware/auth');
 const { getUserState, queuePersist } = require('../storage');
+const { closeCollections } = require('../collection');
 const { MAX_GROUPS, getMessageCounts, validateGroupName } = require('../groups');
 
 const router = express.Router();
@@ -77,7 +78,10 @@ function updateGroups(req, res, buildUpdate) {
 
     state.groups = groups;
     // 落盘期间仍可收到消息，提交时要保留这些更新。
-    if (removedGroupId) state.messages = state.messages.map(ungroup);
+    if (removedGroupId) {
+      state.messages = state.messages.map(ungroup);
+      await closeCollections('group', (record) => record.userId === userId && record.groupId === removedGroupId);
+    }
     const counts = getMessageCounts(state);
     req.app.get('io').broadcastGroups(userId, { groups, counts });
     return res.json({ success: true, group, groups, counts });

@@ -20,6 +20,7 @@ const {
   getUser,
   normalizeUserId
 } = require('./src/users');
+const { loadCollections, reconcileCollections } = require('./src/collection');
 const { syncModeOnStartup } = require('./src/mode');
 
 /**
@@ -108,6 +109,7 @@ async function start() {
   }
 
   // 运行模式变化时清理分享并写回 .mode 标记
+  await loadCollections();
   await syncModeOnStartup();
 
   // 按当前模式加载数据并清理过期消息与孤儿文件
@@ -115,16 +117,17 @@ async function start() {
     for (const userId of listUserIds()) {
       await loadPersistedState(userId);
       await cleanupExpiredData(userId);
-      await cleanupOrphanDiskFiles(userId);
+      await cleanupOrphanDiskFiles(userId, { graceMs: 0 });
     }
   } else {
     await ensureDir(UPLOAD_ROOT);
     await loadPersistedState(null);
     await cleanupExpiredData(null);
-    await cleanupOrphanDiskFiles(null);
+    await cleanupOrphanDiskFiles(null, { graceMs: 0 });
   }
 
   // 启动清理定时任务
+  await reconcileCollections();
   startCleanupSchedulers();
 
   // 创建应用

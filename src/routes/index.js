@@ -8,6 +8,8 @@ const authRoutes = require('./auth');
 const { router: messagesRoutes, createMessage } = require('./messages');
 const favoritesRoutes = require('./favorites');
 const groupsRoutes = require('./groups');
+const collectionsRoutes = require('./collections');
+const collectRoutes = require('./collect');
 const shareRoutes = require('./share');
 const adminRoutes = require('./admin');
 const { apiLimiter, adminLimiter } = require('../middleware/rateLimit');
@@ -75,6 +77,16 @@ function setupApiRoutes(app) {
 
   app.use('/api/groups', apiLimiter, groupsRoutes);
 
+  app.use('/api/collections', apiLimiter, collectionsRoutes);
+  app.use('/api/collect', apiLimiter, collectRoutes);
+  app.use(['/api/collections', '/api/collect'], (error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: '请求格式错误' });
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: '请求内容过大' });
+    console.error('收文件接口异常:', error);
+    res.status(500).json({ error: '保存失败，请稍后重试' });
+  });
+
   // 分享路由
   app.use('/api/share', apiLimiter, shareRoutes);
 
@@ -99,6 +111,7 @@ function setupRoutes(app) {
 
   // 修订号放在路径里，旧 Service Worker 忽略查询串时也不会命中旧模块。
   app.get('/app-shell/:revision/app.js', (req, res) => res.sendFile(path.join(publicPath, 'app.js')));
+  app.get('/app-shell/:revision/utils.js', (req, res) => res.sendFile(path.join(publicPath, 'utils.js')));
   app.get('/app-shell/:revision/style.css', (req, res) => res.sendFile(path.join(publicPath, 'style.css')));
   app.use('/app-shell/:revision/js', express.static(path.join(publicPath, 'js')));
 
@@ -110,6 +123,11 @@ function setupRoutes(app) {
 
   // 消息提交支持 JSON 附件，自行按全站设置解析。其他接口沿用 10 MiB 请求体限制。
   app.post('/api/messages', apiLimiter, createMessage);
+  app.use(['/api/collect', '/api/collections', '/collect'], (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.get('/collect/:id', (req, res) => res.sendFile(path.join(publicPath, 'collect.html')));
   app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
   // API 路由

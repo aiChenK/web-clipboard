@@ -290,15 +290,26 @@ export function createMessageElement(msg, {
 
     messageEl.appendChild(headerEl);
     messageEl.appendChild(contentEl);
+  }
 
+  if (msg.collectionSource) {
+    const source = document.createElement('div');
+    source.className = 'message-source';
+    const { name, uploaderName } = msg.collectionSource;
+    source.textContent = ['来自上传', name, uploaderName].filter(Boolean).join(' · ');
+    headerEl.after(source);
+  }
+
+  if (msg.type === 'file' || (msg.type === 'image' && msg.collectionSource)) {
+    const downloadLabel = msg.type === 'image' ? '下载原图' : '下载文件';
     const downloadBtn = document.createElement('button');
     downloadBtn.className = 'btn btn-secondary';
-    downloadBtn.textContent = '下载文件';
+    downloadBtn.textContent = downloadLabel;
     downloadBtn.addEventListener('click', async () => {
       downloadBtn.disabled = true;
       downloadBtn.textContent = '准备下载…';
       try {
-        const downloadUrl = `${mediaUrl}/browser`;
+        const downloadUrl = `/api/messages/${msg.id}/file-download/browser`;
         const response = await authFetch(downloadUrl, { method: 'POST' });
         if (!response.ok) throw new Error(`下载失败: ${response.status}`);
 
@@ -313,7 +324,7 @@ export function createMessageElement(msg, {
         if (onToast) onToast('下载失败，请稍后重试');
       } finally {
         downloadBtn.disabled = false;
-        downloadBtn.textContent = '下载文件';
+        downloadBtn.textContent = downloadLabel;
       }
     });
     actionsEl.appendChild(downloadBtn);

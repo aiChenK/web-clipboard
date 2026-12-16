@@ -1,16 +1,15 @@
 const fs = require('fs/promises');
 const path = require('path');
 const multer = require('multer');
-const { STORAGE_ROOT, MIME_EXTENSION_MAP } = require('./config');
+const { STORAGE_ROOT } = require('./config');
 const { getUploadRoot } = require('./storage');
-const { ensureDir, toDateFolder, createMessageId, sanitizeFilename, extensionFromMime, withPreferredExt, toPosixPath } = require('./utils');
+const { ensureDir, toDateFolder, createMessageId, decodeFilename, sanitizeFilename, extensionFromMime, withPreferredExt, toPosixPath } = require('./utils');
 
 // Multer 配置用于 multipart/form-data 上传
 const multerStorage = multer.diskStorage({
-  destination: async (req, file, cb) => {
+  destination: (req, file, cb) => {
     const tempDir = path.join(STORAGE_ROOT, 'temp', toDateFolder());
-    await ensureDir(tempDir);
-    cb(null, tempDir);
+    ensureDir(tempDir).then(() => cb(null, tempDir), cb);
   },
   filename: (req, file, cb) => {
     const id = createMessageId();
@@ -27,6 +26,61 @@ function uploadFields(maxFileSizeBytes) {
     { name: 'file', maxCount: 1 },
     { name: 'thumbnail', maxCount: 1 }
   ]);
+}
+
+async function discardUpload(files) {
+  await Promise.allSettled(Object.values(files || {}).flat().map((file) => fs.rm(file.path, { force: true })));
+}
+
+async function saveUpload({ id, userId, type, file, thumbnail, collected = false }) {
+  const root = getUploadRoot(userId);
+  const dir = path.join(type === 'image' ? 'images' : 'files', toDateFolder());
+  await ensureDir(path.join(root, dir));
+  const name = sanitizeFilename(decodeFilename(file.originalname));
+  const parsed = path.parse(name);
+  const ext = parsed.ext || extensionFromMime(file.mimetype);
+  const metadata = { name, size: file.size };
+
+  if (type === 'file') {
+    if (thumbnail) await fs.unlink(thumbnail.path);
+    const filePath = await move(file, `${id}-${parsed.name}${ext}`);
+    return { ...metadata, filePath, mimeType: file.mimetype };
+  }
+
+  const originalPath = await move(file, `${id}-orig${ext}`);
+  let thumbnailPath = originalPath;
+  if (thumbnail) {
+    const thumbExt = path.extname(thumbnail.originalname) || extensionFromMime(thumbnail.mimetype) || '.webp';
+    try {
+      thumbnailPath = await move(thumbnail, `${id}-thumb${thumbExt}`);
+    } catch (error) {
+      if (collected) throw error;
+      console.error('保存缩略图失败，回退使用原图:', error);
+      await fs.rm(thumbnail.path, { force: true });
+    }
+  }
+  return {
+    ...(collected ? metadata : {}),
+    originalPath, thumbnailPath,
+    hasOriginal: thumbnailPath !== originalPath,
+    originalMimeType: file.mimetype,
+    thumbnailMimeType: thumbnailPath === originalPath ? file.mimetype : thumbnail.mimetype
+  };
+
+  // 移动后同步更新路径，提交失败时可统一回收临时文件和已移动的附件。
+  async function move(part, filename) {
+    const relative = path.join(dir, filename);
+    const target = path.join(root, relative);
+    try {
+      await fs.rename(part.path, target);
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error;
+      await fs.copyFile(part.path, target);
+      await fs.unlink(part.path);
+    }
+    part.path = target;
+    return toPosixPath(relative);
+  }
 }
 
 // 写入二进制文件到上传目录
@@ -100,6 +154,8 @@ async function deleteMessageFiles(message, userId = null) {
 
 module.exports = {
   uploadFields,
+  saveUpload,
+  discardUpload,
   writeBinaryToUpload,
   resolveUploadAbsolute,
   removeFileIfExists,

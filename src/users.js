@@ -491,6 +491,7 @@ module.exports = {
   normalizeUserId,
   isValidUserId,
   hashPassword,
+  verifyPassword,
   invalidateCredentialCache,
 
   // 常量

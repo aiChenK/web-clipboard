@@ -12,6 +12,7 @@ const { STORAGE_ROOT } = require('./config');
 const { ensureDir } = require('./utils');
 const { isMultiUserMode } = require('./users');
 const { deleteAllShares } = require('./share');
+const { deleteCollections } = require('./collection');
 
 const MODE_FILE = path.join(STORAGE_ROOT, '.mode');
 
@@ -44,6 +45,7 @@ async function syncModeOnStartup() {
   if (savedMode && savedMode !== currentMode) {
     console.log(`检测到运行模式变化: ${savedMode} -> ${currentMode}`);
     console.log('清理所有分享数据...');
+    await deleteCollections();
     await deleteAllShares();
     clearedShares = true;
   }
@@ -64,6 +66,7 @@ async function syncModeAfterUserChange(previousMode) {
   }
 
   console.log(`运行模式已切换: ${previousMode} -> ${currentMode}，清理所有分享数据...`);
+  await deleteCollections();
   await deleteAllShares();
   await writeSavedMode(currentMode);
 

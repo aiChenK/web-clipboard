@@ -1,18 +1,16 @@
 const fs = require('fs/promises');
 const path = require('path');
-const { STORAGE_ROOT, UPLOAD_ROOT } = require('./config');
+const { STORAGE_ROOT, UPLOAD_ROOT, USERS_DATA_ROOT } = require('./config');
 const { ensureDir, clampPageSize } = require('./utils');
 const { isMultiUserMode } = require('./users');
 
-// 用户数据存储结构: userId -> { messages, lastActivity }
 const userStates = new Map();
+const singleUserState = emptyState();
 
-// 全局状态（单用户模式使用）
-const singleUserState = {
-  messages: [],
-  groups: [],
-  lastActivity: Date.now()
-};
+function emptyState() {
+  return { messages: [], groups: [], collectionUsage: {}, lastActivity: Date.now() };
+}
+
 const dirtyUserIds = new Set();
 let persistRunning = false;
 let persistQueue = Promise.resolve();
@@ -49,6 +47,14 @@ function getUploadRoot(userId) {
   return UPLOAD_ROOT;
 }
 
+// 只读获取用户内存状态（不触发空状态初始化，避免已删用户幽灵复活）
+function peekUserState(userId) {
+  if (!isMultiUserMode()) {
+    return userId === null ? singleUserState : null;
+  }
+  return userId ? userStates.get(userId) || null : null;
+}
+
 // 获取用户状态
 function getUserState(userId) {
   if (!isMultiUserMode()) {
@@ -56,7 +62,7 @@ function getUserState(userId) {
   }
 
   if (!userStates.has(userId)) {
-    userStates.set(userId, { messages: [], groups: [], lastActivity: Date.now() });
+    userStates.set(userId, emptyState());
   }
   return userStates.get(userId);
 }
@@ -70,7 +76,16 @@ function dropUserState(userId) {
 // 规范化持久化状态
 function normalizePersistedState(state) {
   if (!state || typeof state !== 'object') {
-    return { messages: [], groups: [], lastActivity: Date.now() };
+    return emptyState();
+  }
+
+  const { collectionUsage = {} } = state;
+  if (!collectionUsage || typeof collectionUsage !== 'object' || Array.isArray(collectionUsage) ||
+      Object.values(collectionUsage).some((usage) =>
+        !Number.isSafeInteger(usage?.fileCount) || usage.fileCount < 0 ||
+        !Number.isSafeInteger(usage.totalBytes) || usage.totalBytes < 0 ||
+        !Number.isSafeInteger(usage.lastUploadAt) || usage.lastUploadAt < 0)) {
+    throw new Error('收文件累计用量数据异常');
   }
 
   const groups = Array.isArray(state.groups)
@@ -100,6 +115,7 @@ function normalizePersistedState(state) {
 
   return {
     messages: normalizedMessages,
+    collectionUsage,
     groups,
     lastActivity: persistedLastActivity
   };
@@ -114,16 +130,7 @@ async function loadPersistedState(userId = null) {
     const parsed = JSON.parse(raw);
     const normalized = normalizePersistedState(parsed);
 
-    if (!isMultiUserMode()) {
-      singleUserState.messages = normalized.messages;
-      singleUserState.groups = normalized.groups;
-      singleUserState.lastActivity = normalized.lastActivity;
-    } else {
-      const state = getUserState(userId);
-      state.messages = normalized.messages;
-      state.groups = normalized.groups;
-      state.lastActivity = normalized.lastActivity;
-    }
+    Object.assign(getUserState(userId), normalized);
 
     console.log(`已加载持久化数据: ${normalized.messages.length} 条, 用户: ${userId || '单用户'}, 文件: ${dataFile}`);
   } catch (error) {
@@ -131,12 +138,7 @@ async function loadPersistedState(userId = null) {
       console.log(`未找到持久化文件，使用空数据启动: ${dataFile}`);
       return;
     }
-    console.error('读取持久化数据失败，使用空数据启动:', error);
-    if (!isMultiUserMode()) {
-      singleUserState.messages = [];
-      singleUserState.groups = [];
-      singleUserState.lastActivity = Date.now();
-    }
+    throw new Error(`读取持久化数据失败: ${dataFile}`, { cause: error });
   }
 }
 
@@ -146,6 +148,7 @@ async function persistState(dataFile, state) {
     {
       messages: state.messages,
       groups: state.groups,
+      collectionUsage: state.collectionUsage,
       lastActivity: state.lastActivity
     },
     null,
@@ -156,16 +159,62 @@ async function persistState(dataFile, state) {
   const tmpFile = `${dataFile}.tmp`;
 
   await ensureDir(dataDir);
-  await fs.writeFile(tmpFile, payload, 'utf8');
-  await fs.rename(tmpFile, dataFile);
+  try {
+    await fs.writeFile(tmpFile, payload, 'utf8');
+    await fs.rename(tmpFile, dataFile);
+  } catch (error) {
+    await fs.rm(tmpFile, { force: true });
+    throw error;
+  }
+}
+
+function persistUserState(userId, nextState) {
+  const state = nextState || getUserState(userId);
+  return persistState(getDataFile(userId), state);
 }
 
 function queuePersist(userId, write = (persist) => persist()) {
-  const dataFile = getDataFile(userId);
-  const state = getUserState(userId);
-  const run = () => write((nextState = state) => persistState(dataFile, nextState), state);
+  return queueWrite(() => {
+    const dataFile = getDataFile(userId);
+    const state = getUserState(userId);
+    return write((nextState = state) => persistState(dataFile, nextState), state);
+  });
+}
+
+// 链接和归属变更与消息提交共用同一个写入顺序。
+function queueWrite(run) {
   persistQueue = persistQueue.then(run, run);
   return persistQueue;
+}
+
+// 删除账号或切换模式时，旧归属的数据可能未加载，也可能已经迁移。
+async function clearCollectionUsage(userId) {
+  const targets = new Set(userId === undefined ? [null, ...userStates.keys()] : [userId]);
+  if (userId === undefined) {
+    const entries = await fs.readdir(USERS_DATA_ROOT, { withFileTypes: true }).catch((error) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (entry.isDirectory()) targets.add(entry.name);
+    }
+  }
+
+  for (const id of targets) {
+    const state = id === null ? singleUserState : userStates.get(id);
+    if (state) state.collectionUsage = {};
+    const file = id === null ? SINGLE_USER_DATA_FILE : getUserDataFile(id);
+    let data;
+    try {
+      data = JSON.parse(await fs.readFile(file, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (data.collectionUsage && Object.keys(data.collectionUsage).length) {
+      await persistState(file, { ...data, collectionUsage: {} });
+    }
+  }
 }
 
 // 迁移单用户数据到指定用户
@@ -199,6 +248,7 @@ async function migrateLegacyData(targetUserId) {
   await ensureDir(targetDir);
 
   await fs.rename(legacyFile, targetFile);
+  Object.assign(singleUserState, emptyState());
   console.log(`已迁移数据文件: ${legacyFile} -> ${targetFile}`);
 
   try {
@@ -282,6 +332,11 @@ function matchesKeyword(item, keyword) {
   if (!keyword) return true;
   const lowerKeyword = keyword.toLowerCase();
 
+  const source = item.collectionSource;
+  if (source && [source.name, source.uploaderName].some((text) => typeof text === 'string' && text.toLowerCase().includes(lowerKeyword))) {
+    return true;
+  }
+
   // 1. 匹配备注 remark
   if (item.remark && typeof item.remark === 'string' && item.remark.toLowerCase().includes(lowerKeyword)) {
     return true;
@@ -293,7 +348,7 @@ function matchesKeyword(item, keyword) {
   }
 
   // 3. 匹配文件/视频的文件名
-  if (item.type === 'file' && item.content && typeof item.content.name === 'string') {
+  if ((item.type === 'file' || item.type === 'image') && item.content && typeof item.content.name === 'string') {
     return item.content.name.toLowerCase().includes(lowerKeyword);
   }
 
@@ -301,18 +356,19 @@ function matchesKeyword(item, keyword) {
 }
 
 // 统一过滤函数
-function filterMessages(messages, { keyword, category, groupId, excludeFavorites } = {}) {
-  const normKeyword = typeof keyword === 'string' ? keyword.trim() : '';
-  const normCategory = typeof category === 'string' ? category.trim() : 'all';
-
-  if (groupId === undefined && !excludeFavorites && !normKeyword && (!normCategory || normCategory === 'all')) {
+function filterMessages(messages, { keyword, category, groupId, excludeFavorites, source = 'all', collectionId } = {}) {
+  if (!collectionId && source === 'all' && groupId === undefined && !excludeFavorites &&
+      !keyword && (!category || category === 'all')) {
     return messages;
   }
 
   return messages.filter((item) => {
     return (groupId === undefined || item.groupId === groupId)
       && (!excludeFavorites || !item.favorite)
-      && matchesCategory(item, normCategory) && matchesKeyword(item, normKeyword);
+      && (source !== 'self' || !item.collectionSource)
+      && (source !== 'collection' || Boolean(item.collectionSource))
+      && (!collectionId || item.collectionSource?.id === collectionId)
+      && matchesCategory(item, category) && matchesKeyword(item, keyword);
   });
 }
 
@@ -327,10 +383,10 @@ function messagesBefore(messages, before, beforeId) {
 }
 
 // 获取消息分页
-function getMessagesPage({ before, beforeId, limit, userId = null, keyword, category, groupId, excludeFavorites }) {
+function getMessagesPage({ before, beforeId, limit, userId = null, ...filters }) {
   const state = getUserState(userId);
   const pageLimit = clampPageSize(limit);
-  const filteredMessages = filterMessages(state.messages, { keyword, category, groupId, excludeFavorites });
+  const filteredMessages = filterMessages(state.messages, filters);
   const source = messagesBefore(filteredMessages, before, beforeId);
   const start = Math.max(source.length - pageLimit, 0);
   const page = source.slice(start);
@@ -368,6 +424,7 @@ module.exports = {
   SINGLE_USER_DATA_FILE,
 
   // 状态管理函数
+  peekUserState,
   getUserState,
   dropUserState,
 
@@ -375,7 +432,10 @@ module.exports = {
   loadPersistedState,
   migrateLegacyData,
   schedulePersist,
+  persistUserState,
   queuePersist,
+  queueWrite,
+  clearCollectionUsage,
   flushAllPersist,
 
   // 分页函数

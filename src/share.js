@@ -184,9 +184,10 @@ async function getShareContent(shareId) {
   share.viewCount += 1;
   await saveShare(share);
 
+  const { collectionSource, ...sharedMessage } = toPublicMessage(message, share.userId);
   return {
     share,
-    message: toPublicMessage(message, share.userId),
+    message: sharedMessage,
     deleted: false
   };
 }

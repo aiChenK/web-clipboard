@@ -21,13 +21,15 @@ const apiLimiter = rateLimit({
 });
 
 // 针对分享密码验证 /api/share/:shareId/verify 的防爆破限制：每个 IP 每 1 分钟最多尝试 10 次
-const shareVerifyLimiter = rateLimit({
+const verifyOptions = {
   windowMs: 1 * 60 * 1000,
   max: 10,
   message: { error: '密码尝试过于频繁，请在 1 分钟后重试' },
   standardHeaders: true,
-  legacyHeaders: false,
-});
+  legacyHeaders: false
+};
+const shareVerifyLimiter = rateLimit(verifyOptions);
+const collectionVerifyLimiter = rateLimit({ ...verifyOptions, skipSuccessfulRequests: true });
 
 // 针对管理端 /api/admin 的限流：管理操作本身较密集，只对失败请求计数
 const adminLimiter = rateLimit({
@@ -43,5 +45,6 @@ module.exports = {
   authLimiter,
   apiLimiter,
   shareVerifyLimiter,
+  collectionVerifyLimiter,
   adminLimiter
 };

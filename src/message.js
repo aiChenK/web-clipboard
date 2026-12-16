@@ -1,7 +1,19 @@
 const { toUploadUrl, decodeDataUrl, normalizeImageIncomingContent, extensionFromMime, isDataUrl, sanitizeFilename } = require('./utils');
 const { writeBinaryToUpload } = require('./upload');
+const { getSettings } = require('./settings');
 
 class UploadSizeError extends Error {}
+
+function validateTextContent(content) {
+  if (typeof content !== 'string' || !content.trim()) {
+    return { status: 400, error: '文本内容不能为空' };
+  }
+  const { textMessageMaxLength } = getSettings();
+  if (content.length > textMessageMaxLength) {
+    return { status: 413, error: `文本内容过长，上限 ${textMessageMaxLength} 字符` };
+  }
+  return null;
+}
 
 function decodeUploadDataUrl(dataUrl, maxFileSizeBytes) {
   const decoded = decodeDataUrl(dataUrl);
@@ -9,6 +21,20 @@ function decodeUploadDataUrl(dataUrl, maxFileSizeBytes) {
     throw new UploadSizeError();
   }
   return decoded;
+}
+
+// 列表和收藏共用来源、类型和关键词筛选。
+function readMessageFilters(req, res, next) {
+  const { source = 'all', collectionId, keyword, category } = req.query;
+  if (!['all', 'self', 'collection'].includes(source) || (collectionId !== undefined && typeof collectionId !== 'string')) {
+    return res.status(400).json({ error: '来源筛选条件无效' });
+  }
+  req.filters = {
+    source, collectionId, groupId: req.groupId,
+    keyword: typeof keyword === 'string' ? keyword.trim() : '',
+    category: typeof category === 'string' ? category.trim() : 'all'
+  };
+  next();
 }
 
 // 转换为公开消息格式
@@ -25,6 +51,7 @@ function toPublicMessage(message, userId = null) {
     if (content && typeof content === 'object' && typeof content.thumbnailPath === 'string') {
       const thumbnailUrl = toUploadUrl(content.thumbnailPath, userId);
       result.content = {
+        ...(message.collectionSource ? { name: content.name, size: content.size } : {}),
         thumbnail: thumbnailUrl,
         hasOriginal: Boolean(content.hasOriginal),
         mimeType: content.thumbnailMimeType || content.originalMimeType || 'image/png'
@@ -137,7 +164,9 @@ async function persistFileContent(message, content, userId, maxFileSizeBytes) {
 }
 
 module.exports = {
+  validateTextContent,
   toPublicMessage,
+  readMessageFilters,
   UploadSizeError,
   persistImageContent,
   persistFileContent

@@ -57,6 +57,7 @@
 
   let adminPassword = sessionStorage.getItem(STORAGE_KEY) || '';
   let currentUsers = [];
+  let collectionEnabled;
   let savedExpireHours;
   let pendingDeleteId = null;
   let pendingDeleteIsLast = false;
@@ -231,6 +232,7 @@
         input.value = settings[input.name];
       }
     }
+    collectionEnabled = settings.collectionEnabled;
     savedExpireHours = settings.expireHours;
     saveSettingsBtn.disabled = false;
   }
@@ -245,6 +247,9 @@
       setMessage(settingsMsg, '分享默认有效期不能超过最长有效期', 'error');
       return;
     }
+    if (collectionEnabled && !settings.collectionEnabled && !window.confirm(
+      '将立即关闭所有进行中的收文件链接，重新开启后旧链接仍不可用。确定保存？'
+    )) return;
     if (settings.expireHours < savedExpireHours && !window.confirm(
       `消息保留期将从 ${savedExpireHours} 小时缩短至 ${settings.expireHours} 小时。下次清理将删除已超期、未收藏且未受分组保护的消息及其关联附件和分享链接，删除后无法恢复。确定保存？`
     )) return;

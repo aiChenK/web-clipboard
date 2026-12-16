@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Web Clipboard - 跨设备剪贴板</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/app-shell/1.10.0/style.css">
+  <link rel="stylesheet" href="/app-shell/1.11.0/style.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#f3f2ee">
   <!-- 主题引导：必须在样式之后、绘制之前同步执行，否则深色用户会看到首屏闪白 -->
-  <script src="theme.js?v=1.10.0"></script>
+  <script src="theme.js?v=1.11.0"></script>
   <!-- 首屏引导：已有本地凭证时，认证状态需要一次网络确认才可知。
        在确认前先挂 data-boot="pending" 交出引导态，避免已登录用户
        先看到登录表单再被切走（无凭证时不挂，登录表单立即渲染） -->
@@ -50,7 +50,7 @@
       </div>
       <div class="header-side">
         <span class="header-rule" aria-hidden="true"></span>
-        <span id="version" class="version-badge">v1.10.0</span>
+        <span id="version" class="version-badge">v1.11.0</span>
         <button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false"
           aria-label="切换到深色模式" title="切换到深色模式"></button>
       </div>
@@ -118,9 +118,9 @@
                 <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
               </svg>
             </span>
-            <input type="text" id="search-input" class="search-input" placeholder="搜索消息内容、文件名称或备注..." autocomplete="off">
+            <input type="text" id="search-input" class="search-input" placeholder="搜索内容、文件名、备注或上传来源…" autocomplete="off">
             <span id="search-result-count" class="search-result-count hidden" aria-live="polite">共 0 条</span>
-            <button type="button" id="search-clear-btn" class="search-clear-btn hidden" title="清空关键词和消息类型">✕</button>
+            <button type="button" id="search-clear-btn" class="search-clear-btn hidden" title="清空关键词、消息类型和来源">✕</button>
           </div>
           <details id="message-filters" class="message-filters">
             <summary class="btn btn-secondary btn-small">
@@ -129,12 +129,52 @@
               </svg>
               筛选<span id="filter-count" class="tab-count hidden"></span>
             </summary>
-            <div class="message-filter-options">
-              <label class="checkbox-label"><input type="checkbox" id="hide-favorites">隐藏已收藏</label>
-              <label class="checkbox-label"><input type="checkbox" id="hide-grouped">隐藏已分组</label>
-            </div>
+            <form class="message-filter-options" autocomplete="off">
+              <fieldset id="message-source">
+                <legend>消息来源</legend>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"></path>
+                  </svg>
+                  全部来源
+                  <input type="radio" name="source" value="all" checked>
+                </label>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 3 3 10l8 3 3 8zM11 13 21 3"></path>
+                  </svg>
+                  自己发送
+                  <input type="radio" name="source" value="self">
+                </label>
+                <label>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"></path>
+                  </svg>
+                  来自上传
+                  <input type="radio" name="source" value="collection">
+                </label>
+              </fieldset>
+              <label>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3L7.5 14 3 9.6l6.2-.9z"></path>
+                </svg>
+                隐藏已收藏
+                <input type="checkbox" id="hide-favorites" class="toggle-switch" role="switch">
+              </label>
+              <label>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                隐藏已分组
+                <input type="checkbox" id="hide-grouped" class="toggle-switch" role="switch">
+              </label>
+            </form>
           </details>
           <button id="selection-toggle" type="button" class="btn btn-secondary btn-small" aria-pressed="false">多选</button>
+        </div>
+        <div id="source-tags" class="hidden">
+          <button type="button" id="source-tag"></button>
+          <button type="button" id="collection-tag"></button>
         </div>
         <div class="search-pills-row" id="search-pills-row">
           <button type="button" class="search-pill active" data-category="all">全部</button>
@@ -229,6 +269,7 @@
             title="查看并清理本地图片缓存">清理缓存</button>
           <button id="clear-all" class="btn btn-small btn-danger" type="button" data-short="清空"
             title="清空未收藏的消息">清空未收藏</button>
+          <button id="collection-open" class="btn btn-small btn-secondary" type="button" title="创建收文件链接">收文件</button>
           <button id="my-shares-btn" class="btn btn-small btn-secondary" type="button" data-short="分享">我的分享</button>
           <button id="logout-btn" class="btn btn-small btn-secondary" type="button">退出</button>
         </div>
@@ -275,7 +316,7 @@
           <span id="group-retention-label">不自动过期</span>
           <span id="group-retention-description" class="group-retention-description">组内消息跳过自动清理，仍可手动删除</span>
         </span>
-        <input id="group-never-expire" class="group-retention-switch" type="checkbox" role="switch"
+        <input id="group-never-expire" class="toggle-switch" type="checkbox" role="switch"
           aria-labelledby="group-retention-label" aria-describedby="group-retention-description">
       </label>
       <p id="group-error" class="error-msg hidden" role="alert"></p>
@@ -356,9 +397,46 @@
     </div>
   </div>
 
+  <div id="collection-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="collection-title">
+    <div class="modal-content share-modal-content">
+      <h3 class="share-modal-title" id="collection-title">收文件</h3>
+      <form id="collection-form">
+        <p id="collection-warning" class="hidden">当前主页无需密码即可访问。任何能打开主页的人都能查看和管理收到的内容。</p>
+        <label>名称（选填）<input class="share-input" name="name" placeholder="如年会照片，最多 30 字"></label>
+        <label>说明（选填）<textarea class="share-input" name="description" placeholder="给上传者的说明，最多 200 字" rows="2"></textarea></label>
+        <div class="collection-fields">
+          <label>接收分组<select class="share-select" name="groupId" required></select></label>
+          <label>有效期<select class="share-select" name="expiresHours" required></select></label>
+          <label>收取数量（项）<input class="share-input" type="number" name="maxFiles" min="1" required></label>
+          <label>总容量（MiB）<input class="share-input" type="number" name="maxSizeMiB" min="1" required></label>
+        </div>
+        <label><span id="collection-password-label"></span><input class="share-input" type="password" name="password" autocomplete="new-password"></label>
+        <span id="collection-limits"></span>
+        <span id="collection-error" role="alert"></span>
+        <div class="share-actions">
+          <button type="button" class="btn btn-secondary collection-dismiss">取消</button>
+          <button type="submit" class="btn btn-primary">创建链接</button>
+        </div>
+      </form>
+      <div id="collection-result" class="hidden">
+        <div class="share-link-container">
+          <input id="collection-url" class="share-link-input" aria-label="收文件链接" readonly>
+          <button class="btn btn-primary" id="collection-copy">复制链接</button>
+        </div>
+        <p id="collection-expiry" class="share-info"></p>
+        <div class="share-actions"><button class="btn btn-secondary collection-dismiss">完成</button></div>
+      </div>
+    </div>
+  </div>
+
   <div id="share-list-modal" class="modal hidden">
     <div class="modal-content share-list-modal-content">
       <h3 class="share-modal-title">我的分享</h3>
+      <div class="share-tabs">
+        <button class="search-pill active" id="shared-tab" aria-pressed="true">我分享的</button>
+        <button class="search-pill" id="collected-tab" aria-pressed="false">我收取的</button>
+      </div>
+      <div id="collection-list" class="share-list-container hidden"></div>
       <div id="share-list-container" class="share-list-container">
         <div class="share-list-loading">加载中...</div>
       </div>
@@ -402,9 +480,9 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="utils.js?v=1.10.0"></script>
-  <script src="cache.js?v=1.10.0"></script>
-  <script type="module" src="/app-shell/1.10.0/app.js"></script>
+  <script src="/app-shell/1.11.0/utils.js"></script>
+  <script src="cache.js?v=1.11.0"></script>
+  <script type="module" src="/app-shell/1.11.0/app.js"></script>
 </body>
 
 </html>

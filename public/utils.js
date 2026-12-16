@@ -52,6 +52,14 @@
     return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
+  // 收文件按二进制单位展示余量。
+  function formatBytes(bytes) {
+    const MIB = 1024 * 1024;
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < MIB) return `${+(bytes / 1024).toFixed(1)} KiB`;
+    return `${+(bytes / MIB).toFixed(2)} MiB`;
+  }
+
   // 解析图片内容格式
   function getImageContent(content) {
     if (typeof content === 'string') {
@@ -195,6 +203,7 @@
     escapeAttribute,
     formatTime,
     formatFileSize,
+    formatBytes,
     getImageContent,
     getFileContent,
     dataURLtoBlobSync,

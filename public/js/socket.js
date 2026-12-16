@@ -39,6 +39,7 @@ export function initSocketConnection(callbacks = {}) {
     onMessageGroup,
     onUploadLimit,
     onShareConfig,
+    onCollectionConfig,
     onAuthError
   } = callbacks;
 
@@ -110,6 +111,10 @@ export function initSocketConnection(callbacks = {}) {
 
   socket.on('upload-limit', (maxSizeMiB) => {
     if (state.isAuthenticated && onUploadLimit) onUploadLimit(maxSizeMiB);
+  });
+
+  socket.on('collection-config', (config) => {
+    if (state.isAuthenticated) onCollectionConfig(config);
   });
 
   socket.on('share-config', (config) => {

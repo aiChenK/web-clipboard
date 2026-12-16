@@ -15,7 +15,7 @@ const {
   USERS_FILE,
   STORAGE_ROOT
 } = require('../config');
-const { getSettings, getShareConfig, parseSettings, saveSettings } = require('../settings');
+const { getSettings, getShareConfig, getCollectionConfig, parseSettings, saveSettings } = require('../settings');
 const {
   isMultiUserMode,
   listUsers,
@@ -31,12 +31,14 @@ const {
 } = require('../users');
 const {
   getUserState,
+  queueWrite,
   dropUserState,
   getUserDataDir,
   loadPersistedState,
   migrateLegacyData,
   SINGLE_USER_DATA_FILE
 } = require('../storage');
+const { closeCollections, deleteCollections } = require('../collection');
 const { timingSafeCompare } = require('../utils');
 const { syncModeAfterUserChange, getCurrentMode } = require('../mode');
 const { socketHelper } = require('../socket');
@@ -70,6 +72,8 @@ router.use(requireAdmin);
 // ========== 工具 ==========
 
 const wrap = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+
+const serialized = (handler) => (req, res) => queueWrite(() => handler(req, res));
 
 // 目录体积统计（15 秒缓存，避免频繁遍历磁盘）
 const DIR_SIZE_TTL_MS = 15000;
@@ -173,7 +177,7 @@ router.get('/status', wrap(async (req, res) => {
   });
 }));
 
-router.put('/settings', wrap(async (req, res) => {
+router.put('/settings', serialized(async (req, res) => {
   let settings;
   try {
     settings = parseSettings(req.body);
@@ -181,6 +185,8 @@ router.put('/settings', wrap(async (req, res) => {
     return res.status(400).json({ error: error.message });
   }
   const saved = await saveSettings(settings);
+  if (!saved.collectionEnabled) await closeCollections('site');
+  socketHelper.broadcastCollectionConfig(getCollectionConfig());
   scheduleOrphanFileCleanup(saved.fileCleanupIntervalMinutes);
   socketHelper.broadcastUploadLimit(saved.uploadMaxFileSizeMiB);
   socketHelper.broadcastShareConfig(getShareConfig(saved));
@@ -221,7 +227,7 @@ router.get('/users', wrap(async (req, res) => {
 
 // ========== 新建用户 ==========
 
-router.post('/users', wrap(async (req, res) => {
+router.post('/users', serialized(async (req, res) => {
   const { id, password, displayName, migrateLegacy } = req.body || {};
   const previousMode = getCurrentMode();
 
@@ -232,14 +238,12 @@ router.post('/users', wrap(async (req, res) => {
   if (migrateLegacy && (await legacyDataExists())) {
     try {
       migrated = await migrateLegacyData(result.user.id);
-      if (migrated) {
-        await loadPersistedState(result.user.id);
-      }
     } catch (error) {
       console.error('迁移单用户数据失败:', error);
     }
   }
 
+  await loadPersistedState(result.user.id);
   const modeChange = await syncModeAfterUserChange(previousMode);
 
   return res.status(201).json({
@@ -253,7 +257,7 @@ router.post('/users', wrap(async (req, res) => {
 
 // ========== 修改用户（显示名 / 启用状态 / 重置密码） ==========
 
-router.patch('/users/:id', wrap(async (req, res) => {
+router.patch('/users/:id', serialized(async (req, res) => {
   const userId = normalizeUserId(req.params.id);
   const { displayName, enabled, password } = req.body || {};
 
@@ -269,6 +273,10 @@ router.patch('/users/:id', wrap(async (req, res) => {
   const result = await updateUser(userId, patch);
   if (!result.ok) return sendResultError(res, result);
 
+  if (!result.user.enabled) {
+    await closeCollections('account', (record) => record.userId === userId);
+  }
+
   // 改密或禁用后立刻断开会话，强制客户端用新凭证重新登录
   if (patch.password !== undefined || patch.enabled === false) {
     socketHelper.disconnectUser(userId);
@@ -279,7 +287,7 @@ router.patch('/users/:id', wrap(async (req, res) => {
 
 // ========== 删除用户 ==========
 
-router.delete('/users/:id', wrap(async (req, res) => {
+router.delete('/users/:id', serialized(async (req, res) => {
   const userId = normalizeUserId(req.params.id);
   if (!isValidUserId(userId)) {
     return res.status(400).json({ error: '用户名非法' });
@@ -294,6 +302,7 @@ router.delete('/users/:id', wrap(async (req, res) => {
   if (!result.ok) return sendResultError(res, result);
 
   socketHelper.disconnectUser(userId);
+  if (isMultiUserMode()) await deleteCollections(userId);
   dropUserState(userId);
   dirSizeCache.delete(userId);
 
@@ -349,7 +358,7 @@ router.get('/users/:id', wrap(async (req, res) => {
 
 // ========== 手工迁移遗留单用户数据 ==========
 
-router.post('/migrate-legacy', wrap(async (req, res) => {
+router.post('/migrate-legacy', serialized(async (req, res) => {
   const userId = normalizeUserId((req.body || {}).userId);
   const user = getUser(userId);
 

@@ -1,5 +1,5 @@
 const { ACCESS_PASSWORD } = require('./config');
-const { getSettings, getShareConfig } = require('./settings');
+const { getSettings, getShareConfig, getCollectionConfig } = require('./settings');
 const { isMultiUserMode, authenticate } = require('./users');
 const { getMessagesPage } = require('./storage');
 const { toPublicMessage } = require('./message');
@@ -120,6 +120,10 @@ const socketHelper = {
     this.io.emit('upload-limit', maxSizeMiB);
   },
 
+  broadcastCollectionConfig(config) {
+    this.io.emit('collection-config', config);
+  },
+
   broadcastShareConfig(config) {
     this.io.emit('share-config', config);
   },
@@ -182,6 +186,7 @@ function setupSocket(io) {
   io.on('connection', (socket) => {
     console.log('用户连接:', socket.id, '绑定用户ID:', socket.userId);
     socket.emit('upload-limit', getSettings().uploadMaxFileSizeMiB);
+    socket.emit('collection-config', getCollectionConfig());
     socket.emit('share-config', getShareConfig());
 
     if (socket.userId) {

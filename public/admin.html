@@ -8,9 +8,9 @@
   <title>Web Clipboard - 用户管理</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta name="theme-color" content="#f3f2ee">
-  <link rel="stylesheet" href="/admin.css?v=1.10.0">
+  <link rel="stylesheet" href="/admin.css?v=1.11.0">
   <!-- 主题引导：绘制前同步执行，避免深色用户首屏闪白 -->
-  <script src="/theme.js?v=1.10.0"></script>
+  <script src="/theme.js?v=1.11.0"></script>
 </head>
 
 <body>
@@ -116,7 +116,7 @@
               <input type="number" id="setting-share-default" name="shareDefaultExpireHours" min="1" required>
             </div>
             <div class="field">
-              <label for="setting-share-max">分享最长有效期（小时）</label>
+              <label for="setting-share-max">分享与收文件最长有效期（小时）</label>
               <input type="number" id="setting-share-max" name="shareMaxExpireHours" min="1" required>
             </div>
             <div class="field">
@@ -139,8 +139,24 @@
               <label for="setting-cleanup-interval">孤儿文件清理间隔（分钟）</label>
               <input type="number" id="setting-cleanup-interval" name="fileCleanupIntervalMinutes" min="1" max="35791" required>
             </div>
+            <div class="field">
+              <label for="collection-files">单链接收取数量上限（个）</label>
+              <input type="number" id="collection-files" name="collectionMaxFiles" min="1" required>
+            </div>
+            <div class="field">
+              <label for="collection-size">单链接收取容量上限（MiB）</label>
+              <input type="number" id="collection-size" name="collectionMaxSizeMiB" min="1" required>
+            </div>
           </div>
           <div class="settings-options">
+            <label class="checkbox-row">
+              <input type="checkbox" name="collectionEnabled">
+              <span>允许收文件</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" name="collectionPasswordRequired">
+              <span>收文件必须设置密码</span>
+            </label>
             <label class="checkbox-row">
               <input type="checkbox" name="shareCreationDisabled">
               <span>禁止新建分享</span>
@@ -262,7 +278,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="/admin.js?v=1.10.0"></script>
+  <script src="/admin.js?v=1.11.0"></script>
 </body>
 
 </html>

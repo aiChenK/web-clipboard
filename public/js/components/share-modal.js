@@ -177,7 +177,12 @@ export class ShareModal {
 }
 
 export class ShareListModal {
-  constructor({ onToast }) {
+  constructor({ onToast, collection }) {
+    this.collection = collection;
+    this.sharedTab = document.getElementById('shared-tab');
+    this.collectedTab = document.getElementById('collected-tab');
+    this.sharedTab.addEventListener('click', () => this.open());
+    this.collectedTab.addEventListener('click', () => this.open(true));
     this.onToast = onToast;
     this.modal = document.getElementById('share-list-modal');
     this.container = document.getElementById('share-list-container');
@@ -219,9 +224,21 @@ export class ShareListModal {
     }
   }
 
-  open() {
-    if (this.modal) this.modal.classList.remove('hidden');
-    this.load();
+  open(collected = false) {
+    this.modal.classList.remove('hidden');
+    for (const tab of [this.sharedTab, this.collectedTab]) {
+      const selected = (tab === this.collectedTab) === collected;
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-pressed', String(selected));
+    }
+    this.collection.list.classList.toggle('hidden', !collected);
+    this.container.classList.toggle('hidden', collected);
+    if (collected) {
+      this.collection.list.textContent = '加载中…';
+      this.collection.loadList();
+    } else {
+      this.load();
+    }
   }
 
   close() {

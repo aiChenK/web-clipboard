@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { fetchGroups, saveGroup, deleteGroup, reorderGroups, moveMessageToGroup } from '../api.js';
+import { collectionRequest, fetchGroups, saveGroup, deleteGroup, reorderGroups, moveMessageToGroup } from '../api.js';
 
 const EXPIRED_MESSAGES_HINT = '已超过保留期的未收藏消息会在下一轮自动清理时删除。';
 const DRAG_THRESHOLD_PX = 5;
@@ -613,9 +613,19 @@ export class GroupControls {
     }
   }
 
-  remove() {
+  async remove() {
     const group = state.groups.find((item) => item.id === state.currentGroup);
-    const hint = `组内消息将移至未分组。${group.neverExpire ? EXPIRED_MESSAGES_HINT : ''}`;
+    if (!group) return;
+    let count;
+    try {
+      const { collections } = await collectionRequest();
+      count = collections.filter((item) => item.groupId === group.id && item.status === 'active').length;
+    } catch (error) {
+      this.onToast(error.message);
+      return;
+    }
+    const linkHint = count > 0 ? `将关闭 ${count} 个进行中的收文件链接。` : '';
+    const hint = `${linkHint}组内消息将移至未分组。${group.neverExpire ? EXPIRED_MESSAGES_HINT : ''}`;
     this.onConfirm(`删除分组「${group.name}」？`, async () => {
       try {
         const data = await deleteGroup(group.id);

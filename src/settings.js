@@ -9,6 +9,8 @@ const MAX_UPLOAD_SIZE_MIB = Math.floor((MAX_STRING_LENGTH - JSON_BODY_LIMIT) * 3
 // Node.js 超出定时器延迟上限会按 1 毫秒执行。
 const MAX_FILE_CLEANUP_INTERVAL_MINUTES = Math.floor(2_147_483_647 / (60 * 1000));
 const NUMBER_SETTING_LABELS = {
+  collectionMaxFiles: '单链接收取数量上限',
+  collectionMaxSizeMiB: '单链接收取容量上限',
   expireHours: '消息保留期',
   shareDefaultExpireHours: '分享默认有效期',
   shareMaxExpireHours: '分享最长有效期',
@@ -19,6 +21,8 @@ const NUMBER_SETTING_LABELS = {
   fileCleanupIntervalMinutes: '孤儿文件清理间隔'
 };
 const BOOLEAN_SETTING_LABELS = {
+  collectionEnabled: '允许收文件',
+  collectionPasswordRequired: '收文件必须设置密码',
   shareCreationDisabled: '禁止新建分享',
   sharePasswordRequired: '分享必须设置密码'
 };
@@ -35,6 +39,10 @@ let settings = {
   shareMaxExpireHours,
   textMessageMaxLength: readEnvInteger('TEXT_MESSAGE_MAX_LENGTH', 100000),
   uploadMaxFileSizeMiB: 100,
+  collectionEnabled: true,
+  collectionPasswordRequired: false,
+  collectionMaxFiles: 50,
+  collectionMaxSizeMiB: 500,
   shareCreationDisabled: false,
   sharePasswordRequired: false,
   messagePageSize: Math.min(readEnvInteger('MESSAGE_PAGE_SIZE', 30), MAX_MESSAGE_PAGE_SIZE),
@@ -46,6 +54,10 @@ let saveChain = Promise.resolve();
 function parseSettings(input) {
   // 旧设置文件和已打开的旧管理页面没有后来新增的字段。
   input = {
+    collectionEnabled: settings.collectionEnabled,
+    collectionPasswordRequired: settings.collectionPasswordRequired,
+    collectionMaxFiles: settings.collectionMaxFiles,
+    collectionMaxSizeMiB: settings.collectionMaxSizeMiB,
     uploadMaxFileSizeMiB: settings.uploadMaxFileSizeMiB,
     shareCreationDisabled: settings.shareCreationDisabled,
     sharePasswordRequired: settings.sharePasswordRequired,
@@ -71,6 +83,9 @@ function parseSettings(input) {
   }
   if (parsed.shareDefaultExpireHours > parsed.shareMaxExpireHours) {
     throw new Error('分享默认有效期不能超过最长有效期');
+  }
+  if (!Number.isSafeInteger(parsed.collectionMaxSizeMiB * BYTES_PER_MIB)) {
+    throw new Error('收文件容量上限超出可用范围');
   }
   if (parsed.uploadMaxFileSizeMiB > MAX_UPLOAD_SIZE_MIB) {
     throw new Error(`单个文件上传上限不能超过 ${MAX_UPLOAD_SIZE_MIB} MiB`);
@@ -107,6 +122,19 @@ function getShareConfig(current = settings) {
   };
 }
 
+function getCollectionConfig() {
+  return {
+    enabled: settings.collectionEnabled,
+    passwordRequired: settings.collectionPasswordRequired,
+    defaultExpiresHours: Math.min(24, settings.shareMaxExpireHours),
+    maxExpiresHours: settings.shareMaxExpireHours,
+    maxFiles: settings.collectionMaxFiles,
+    maxSizeMiB: settings.collectionMaxSizeMiB,
+    uploadMaxFileSizeMiB: settings.uploadMaxFileSizeMiB,
+    maxActive: 10
+  };
+}
+
 function saveSettings(nextSettings) {
   saveChain = saveChain.catch(() => {}).then(async () => {
     const tmpFile = `${SETTINGS_FILE}.tmp`;
@@ -118,4 +146,4 @@ function saveSettings(nextSettings) {
   return saveChain;
 }
 
-module.exports = { getSettings, getShareConfig, loadSettings, parseSettings, saveSettings };
+module.exports = { getSettings, getShareConfig, getCollectionConfig, loadSettings, parseSettings, saveSettings };

@@ -1,15 +1,12 @@
 const express = require('express');
-const fs = require('fs/promises');
-const path = require('path');
 const { ACCESS_PASSWORD, BYTES_PER_MIB, JSON_BODY_LIMIT } = require('../config');
 const { getSettings } = require('../settings');
 const { getUser, isMultiUserMode } = require('../users');
 const { requireAuth } = require('../middleware/auth');
 const { getUserState, getMessagesPage, schedulePersist, filterMessages } = require('../storage');
-const { getUploadRoot, getUserUploadRoot } = require('../storage');
-const { uploadFields, resolveUploadAbsolute, deleteMessageFiles, removeFileIfExists } = require('../upload');
-const { toPublicMessage, UploadSizeError, persistImageContent, persistFileContent } = require('../message');
-const { createMessageId, toDateFolder, sanitizeFilename, decodeFilename, extensionFromMime, ensureDir, toPosixPath, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
+const { uploadFields, saveUpload, discardUpload, resolveUploadAbsolute, deleteMessageFiles } = require('../upload');
+const { readMessageFilters, toPublicMessage, validateTextContent, UploadSizeError, persistImageContent, persistFileContent } = require('../message');
+const { createMessageId, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
 const { deleteSharesByMessageId, deleteSharesByMessageIds } = require('../share');
 const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
 
@@ -51,15 +48,13 @@ function parseMessageBody(req, res, next) {
 }
 
 // 获取消息列表（支持关键词搜索与分类筛选）
-router.get('/', requireAuth, validateGroup('query', true), (req, res) => {
+router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, (req, res) => {
   const userId = req.userId;
   const before = Number(req.query.before);
   const beforeId = typeof req.query.beforeId === 'string' ? req.query.beforeId : undefined;
   const limit = Number(req.query.limit);
-  const keyword = typeof req.query.keyword === 'string' ? req.query.keyword.trim() : '';
-  const category = typeof req.query.category === 'string' ? req.query.category.trim() : 'all';
   const excludeFavorites = req.query.excludeFavorites === 'true';
-  const page = getMessagesPage({ before, beforeId, limit, userId, keyword, category, groupId: req.groupId, excludeFavorites });
+  const page = getMessagesPage({ before, beforeId, limit, userId, ...req.filters, excludeFavorites });
 
   const state = getUserState(userId);
   const scopedMessages = filterMessages(state.messages, { groupId: req.groupId });
@@ -108,14 +103,8 @@ const createMessage = [parseMessageBody, validateGroup('body'), async (req, res)
     } else if (type === 'file') {
       await persistFileContent(message, content, userId, maxFileSizeBytes);
     } else if (type === 'text') {
-      if (typeof content !== 'string' || !content.trim()) {
-        return res.status(400).json({ error: '文本内容不能为空' });
-      }
-      const { textMessageMaxLength } = getSettings();
-      if (content.length > textMessageMaxLength) {
-        return res.status(413).json({ error: `文本内容过长，上限 ${textMessageMaxLength} 字符` });
-      }
-      message.content = content;
+      const invalid = validateTextContent(content);
+      if (invalid) return res.status(invalid.status).json({ error: invalid.error });
     } else {
       return res.status(400).json({ error: '不支持的消息类型' });
     }
@@ -140,141 +129,51 @@ const createMessage = [parseMessageBody, validateGroup('body'), async (req, res)
 // multipart/form-data 上传
 router.post('/upload', requireAuth, (req, res, next) => {
   const { uploadMaxFileSizeMiB } = getSettings();
-  uploadFields(uploadMaxFileSizeMiB * BYTES_PER_MIB)(req, res, (err) => {
-    if (err?.code === 'LIMIT_FILE_SIZE') return sendUploadTooLarge(res, uploadMaxFileSizeMiB);
-    if (err) {
-      console.error('上传中间件错误:', err);
-      return res.status(400).json({ error: err.message || '文件上传失败' });
-    }
-    next();
+  uploadFields(uploadMaxFileSizeMiB * BYTES_PER_MIB)(req, res, async (err) => {
+    if (!err) return next();
+    await discardUpload(req.files);
+    if (err.code === 'LIMIT_FILE_SIZE') return sendUploadTooLarge(res, uploadMaxFileSizeMiB);
+    console.error('上传中间件错误:', err);
+    return res.status(400).json({ error: err.message || '文件上传失败' });
   });
 }, async (req, res) => {
-  const mainFile = req.files && req.files.file ? req.files.file[0] : req.file;
-  const thumbFile = req.files && req.files.thumbnail ? req.files.thumbnail[0] : null;
-
-  if (!mainFile) {
-    if (thumbFile) await fs.unlink(thumbFile.path).catch(() => {});
-    return res.status(400).json({ error: '缺少文件' });
+  const file = req.files?.file?.[0];
+  const thumbnail = req.files?.thumbnail?.[0];
+  const type = req.body?.type || 'file';
+  if (!file || !['image', 'file'].includes(type)) {
+    await discardUpload(req.files);
+    return res.status(400).json({ error: !file ? '缺少文件' : '不支持的消息类型' });
   }
 
-  const userId = req.userId;
+  const { userId } = req;
   const state = getUserState(userId);
-  const uploadRoot = getUploadRoot(userId);
-
-  const type = req.body.type || 'file';
-  if (type !== 'image' && type !== 'file') {
-    await fs.unlink(mainFile.path).catch(() => {});
-    if (thumbFile) await fs.unlink(thumbFile.path).catch(() => {});
-    return res.status(400).json({ error: '不支持的消息类型' });
-  }
-
   let groupId;
   try {
     groupId = parseGroupId(req.body.groupId, state.groups);
   } catch (error) {
-    await fs.unlink(mainFile.path).catch(() => {});
-    if (thumbFile) await fs.unlink(thumbFile.path).catch(() => {});
+    await discardUpload(req.files);
     return res.status(400).json({ error: error.message });
   }
 
-  const mainOldPath = mainFile.path;
-  const thumbOldPath = thumbFile ? thumbFile.path : null;
-
+  const id = createMessageId();
+  let content;
   try {
-    const id = createMessageId();
-    const category = type === 'image' ? 'images' : 'files';
-    const dateDir = toDateFolder();
-    const decodedName = decodeFilename(mainFile.originalname || 'file');
-    const safeName = sanitizeFilename(decodedName);
-    const parsed = path.parse(safeName);
-    const ext = parsed.ext || extensionFromMime(mainFile.mimetype) || '';
-    const suffix = type === 'image' ? '-orig' : '';
-    const filename = category === 'files'
-      ? `${id}-${parsed.name}${ext}`
-      : `${id}${suffix}${ext}`;
-
-    const mainRelativePath = path.join(category, dateDir, filename);
-    const mainAbsolutePath = path.join(uploadRoot, mainRelativePath);
-
-    await ensureDir(path.dirname(mainAbsolutePath));
-
-    try {
-      await fs.rename(mainOldPath, mainAbsolutePath);
-    } catch (error) {
-      await fs.copyFile(mainOldPath, mainAbsolutePath);
-      await fs.unlink(mainOldPath).catch(() => {});
-    }
-
-    let thumbRelativePath = mainRelativePath;
-    let thumbMimeType = mainFile.mimetype;
-
-    if (type === 'image' && thumbFile) {
-      const thumbExt = path.extname(thumbFile.originalname) || extensionFromMime(thumbFile.mimetype) || '.webp';
-      const thumbFilename = `${id}-thumb${thumbExt}`;
-      const thumbNewRelPath = path.join(category, dateDir, thumbFilename);
-      const thumbNewAbsPath = path.join(uploadRoot, thumbNewRelPath);
-
-      try {
-        await fs.rename(thumbOldPath, thumbNewAbsPath);
-        thumbRelativePath = thumbNewRelPath;
-        thumbMimeType = thumbFile.mimetype;
-      } catch (error) {
-        try {
-          await fs.copyFile(thumbOldPath, thumbNewAbsPath);
-          await fs.unlink(thumbOldPath).catch(() => {});
-          thumbRelativePath = thumbNewRelPath;
-          thumbMimeType = thumbFile.mimetype;
-        } catch (copyErr) {
-          console.error('保存缩略图失败，回退使用原图:', copyErr);
-        }
-      }
-    } else if (thumbFile) {
-      await fs.unlink(thumbFile.path).catch(() => {});
-    }
-
-    const remark = typeof req.body.remark === 'string' ? req.body.remark.trim().slice(0, 500) : '';
-
-    const message = {
-      id,
-      type,
-      content: {},
-      groupId,
-      remark,
-      timestamp: Date.now()
-    };
-
-    if (type === 'image') {
-      message.content = {
-        originalPath: mainRelativePath,
-        thumbnailPath: thumbRelativePath,
-        hasOriginal: Boolean(thumbRelativePath && thumbRelativePath !== mainRelativePath),
-        originalMimeType: mainFile.mimetype,
-        thumbnailMimeType: thumbMimeType
-      };
-    } else {
-      message.content = {
-        name: safeName,
-        size: mainFile.size,
-        mimeType: mainFile.mimetype,
-        filePath: mainRelativePath
-      };
-    }
-
-    state.messages.push(message);
-    state.lastActivity = Date.now();
-    schedulePersist(userId);
-
-    const publicMessage = toPublicMessage(message, userId);
-
-    req.app.get('io').broadcastMessage(userId, publicMessage, req.get('x-client-id') || null);
-
-    return res.json({ success: true, message: publicMessage });
-  } catch (err) {
-    console.error('处理上传文件失败，清理临时文件:', err);
-    await fs.unlink(mainOldPath).catch(() => {});
-    if (thumbOldPath) await fs.unlink(thumbOldPath).catch(() => {});
+    content = await saveUpload({ id, userId, type, file, thumbnail });
+  } catch (error) {
+    console.error('处理上传文件失败:', error);
+    await discardUpload(req.files);
     return res.status(500).json({ error: '处理上传文件失败' });
   }
+
+  const remark = typeof req.body.remark === 'string' ? req.body.remark.trim().slice(0, 500) : '';
+  const message = { id, type, content, groupId, remark, timestamp: Date.now() };
+  state.messages.push(message);
+  state.lastActivity = message.timestamp;
+  schedulePersist(userId);
+
+  const publicMessage = toPublicMessage(message, userId);
+  req.app.get('io').broadcastMessage(userId, publicMessage, req.get('x-client-id') || null);
+  return res.json({ success: true, message: publicMessage });
 });
 
 // 获取原图（二进制流式返回，消除 Base64 内存尖峰与 OOM 风险）
@@ -344,17 +243,19 @@ function downloadMessageFile(req, res) {
   if (!message) {
     return res.status(404).json({ error: '消息不存在' });
   }
-  if (message.type !== 'file') {
+  const original = message.type === 'image' && message.collectionSource;
+  if (message.type !== 'file' && !original) {
     return res.status(400).json({ error: '该消息不是文件' });
   }
 
   const content = message.content;
-  if (!content || typeof content !== 'object' || typeof content.filePath !== 'string') {
+  const downloadPath = original ? content.originalPath : content?.filePath;
+  if (typeof downloadPath !== 'string') {
     return res.status(404).json({ error: '文件不存在' });
   }
 
   try {
-    const absolute = resolveUploadAbsolute(content.filePath, userId);
+    const absolute = resolveUploadAbsolute(downloadPath, userId);
     if (req.method === 'POST') {
       return issueDownloadTicket(req, res, { userId, accessVersion: getFileDownloadAccessVersion(userId) });
     }

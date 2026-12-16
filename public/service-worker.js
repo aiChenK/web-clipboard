@@ -1,5 +1,5 @@
 // 页面和模块按这一修订号整批更新。
-const REVISION = '1.10.0';
+const REVISION = '1.11.0';
 const CACHE_NAME = `web-clipboard-v${REVISION}`;
 const APP_SHELL = `/app-shell/${REVISION}`;
 const ASSETS = [
@@ -9,6 +9,7 @@ const ASSETS = [
   '/style.css',
   '/theme.js',
   '/utils.js',
+  `${APP_SHELL}/utils.js`,
   '/cache.js',
   `${APP_SHELL}/style.css`,
   `${APP_SHELL}/app.js`,
@@ -32,6 +33,7 @@ const ASSETS = [
   `${APP_SHELL}/js/components/message-item.js`,
   `${APP_SHELL}/js/components/groups.js`,
   `${APP_SHELL}/js/components/modals.js`,
+  `${APP_SHELL}/js/components/collection-modal.js`,
   `${APP_SHELL}/js/components/share-modal.js`
 ];
 
@@ -71,6 +73,8 @@ self.addEventListener('fetch', (e) => {
   // （管理端入口是否可用由服务端按 ADMIN_PASSWORD 决定，不能被缓存"复活"）
   if (
     url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/collect/') ||
+    url.pathname.startsWith('/collect.') ||
     url.pathname.startsWith('/uploads/') ||
     url.pathname.startsWith('/socket.io/') ||
     url.pathname === '/admin' ||
