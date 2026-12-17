@@ -1,11 +1,11 @@
 const express = require('express');
-const { ACCESS_PASSWORD, BYTES_PER_MIB, JSON_BODY_LIMIT } = require('../config');
+const { BYTES_PER_MIB } = require('../config');
 const { getSettings } = require('../settings');
 const { getUser, isMultiUserMode } = require('../users');
 const { requireAuth } = require('../middleware/auth');
 const { getUserState, getMessagesPage, schedulePersist, filterMessages } = require('../storage');
 const { uploadFields, saveUpload, discardUpload, resolveUploadAbsolute, deleteMessageFiles } = require('../upload');
-const { readMessageFilters, toPublicMessage, validateTextContent, UploadSizeError, persistImageContent, persistFileContent } = require('../message');
+const { readMessageFilters, toPublicMessage, validateTextContent } = require('../message');
 const { createMessageId, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
 const { deleteSharesByMessageId, deleteSharesByMessageIds } = require('../share');
 const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
@@ -13,39 +13,6 @@ const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('..
 const { getMessageCounts, parseGroupId, validateGroup } = require('../groups');
 
 const router = express.Router();
-const parseStandardJson = express.json({ limit: JSON_BODY_LIMIT });
-
-function sendUploadTooLarge(res, uploadMaxFileSizeMiB) {
-  return res.status(413).json({ error: `单个文件不能超过 ${uploadMaxFileSizeMiB} MiB` });
-}
-
-function parseMessageBody(req, res, next) {
-  const { uploadMaxFileSizeMiB } = getSettings();
-  req.uploadMaxFileSizeMiB = uploadMaxFileSizeMiB;
-  const multiUser = isMultiUserMode();
-  const hasAuthHeaders = req.get('x-access-password') && (!multiUser || req.get('x-user-id'));
-
-  if ((multiUser || ACCESS_PASSWORD) && !hasAuthHeaders) {
-    // 保留旧客户端在请求体里传凭证的方式，大请求先用请求头认证。
-    return parseStandardJson(req, res, (error) => {
-      if (error?.type === 'entity.too.large') {
-        return res.status(413).json({ error: '较大的 JSON 上传请通过请求头传递登录凭证' });
-      }
-      if (error) return next(error);
-      return requireAuth(req, res, next);
-    });
-  }
-
-  return requireAuth(req, res, () => {
-    const maxFileSizeBytes = uploadMaxFileSizeMiB * BYTES_PER_MIB;
-    const maxBase64Bytes = 4 * Math.ceil(maxFileSizeBytes / 3);
-    const parseUploadJson = express.json({ limit: 2 * maxBase64Bytes + JSON_BODY_LIMIT });
-    parseUploadJson(req, res, (error) => {
-      if (error?.type === 'entity.too.large') return sendUploadTooLarge(res, uploadMaxFileSizeMiB);
-      return next(error);
-    });
-  });
-}
 
 // 获取消息列表（支持关键词搜索与分类筛选）
 router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, (req, res) => {
@@ -74,16 +41,21 @@ router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, (
   });
 });
 
-// 创建文本消息，也兼容以 Data URL 上传附件的客户端。
-const createMessage = [parseMessageBody, validateGroup('body'), async (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
+// 创建文本消息
+router.post('/', requireAuth, validateGroup('body'), (req, res) => {
   const { type, content, remark: incomingRemark } = req.body || {};
 
   if (!type || !content) {
     return res.status(400).json({ error: '缺少必要参数' });
   }
+  if (type !== 'text') {
+    return res.status(400).json({ error: '仅支持文本消息，图片和文件请改用 multipart/form-data 上传至 /api/messages/upload' });
+  }
+  const invalid = validateTextContent(content);
+  if (invalid) return res.status(invalid.status).json({ error: invalid.error });
 
+  const { userId } = req;
+  const state = getUserState(userId);
   const remark = typeof incomingRemark === 'string' ? incomingRemark.trim().slice(0, 500) : '';
 
   const message = {
@@ -95,36 +67,16 @@ const createMessage = [parseMessageBody, validateGroup('body'), async (req, res)
     timestamp: Date.now()
   };
 
-  const { uploadMaxFileSizeMiB } = req;
-  const maxFileSizeBytes = uploadMaxFileSizeMiB * BYTES_PER_MIB;
-  try {
-    if (type === 'image') {
-      await persistImageContent(message, content, userId, maxFileSizeBytes);
-    } else if (type === 'file') {
-      await persistFileContent(message, content, userId, maxFileSizeBytes);
-    } else if (type === 'text') {
-      const invalid = validateTextContent(content);
-      if (invalid) return res.status(invalid.status).json({ error: invalid.error });
-    } else {
-      return res.status(400).json({ error: '不支持的消息类型' });
-    }
-  } catch (error) {
-    if (error instanceof UploadSizeError) return sendUploadTooLarge(res, uploadMaxFileSizeMiB);
-    console.error('处理消息失败:', error);
-    return res.status(400).json({ error: '消息内容格式错误' });
-  }
-
   state.messages.push(message);
-  state.lastActivity = Date.now();
+  state.lastActivity = message.timestamp;
   schedulePersist(userId);
 
   const publicMessage = toPublicMessage(message, userId);
 
-  // 广播消息（需要通过 app.js 传入 io）
   req.app.get('io').broadcastMessage(userId, publicMessage, req.get('x-client-id') || null);
 
   return res.json({ success: true, message: publicMessage });
-}];
+});
 
 // multipart/form-data 上传
 router.post('/upload', requireAuth, (req, res, next) => {
@@ -132,7 +84,9 @@ router.post('/upload', requireAuth, (req, res, next) => {
   uploadFields(uploadMaxFileSizeMiB * BYTES_PER_MIB)(req, res, async (err) => {
     if (!err) return next();
     await discardUpload(req.files);
-    if (err.code === 'LIMIT_FILE_SIZE') return sendUploadTooLarge(res, uploadMaxFileSizeMiB);
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: `单个文件不能超过 ${uploadMaxFileSizeMiB} MiB` });
+    }
     console.error('上传中间件错误:', err);
     return res.status(400).json({ error: err.message || '文件上传失败' });
   });
@@ -411,4 +365,4 @@ const handleUpdateRemark = async (req, res) => {
 router.patch('/:id/remark', requireAuth, handleUpdateRemark);
 router.post('/:id/remark', requireAuth, handleUpdateRemark);
 
-module.exports = { router, createMessage };
+module.exports = router;

@@ -1,8 +1,5 @@
-const { toUploadUrl, decodeDataUrl, normalizeImageIncomingContent, extensionFromMime, isDataUrl, sanitizeFilename } = require('./utils');
-const { writeBinaryToUpload } = require('./upload');
+const { toUploadUrl, normalizeImageIncomingContent } = require('./utils');
 const { getSettings } = require('./settings');
-
-class UploadSizeError extends Error {}
 
 function validateTextContent(content) {
   if (typeof content !== 'string' || !content.trim()) {
@@ -13,14 +10,6 @@ function validateTextContent(content) {
     return { status: 413, error: `文本内容过长，上限 ${textMessageMaxLength} 字符` };
   }
   return null;
-}
-
-function decodeUploadDataUrl(dataUrl, maxFileSizeBytes) {
-  const decoded = decodeDataUrl(dataUrl);
-  if (decoded.buffer.length > maxFileSizeBytes) {
-    throw new UploadSizeError();
-  }
-  return decoded;
 }
 
 // 列表和收藏共用来源、类型和关键词筛选。
@@ -88,86 +77,8 @@ function toPublicMessage(message, userId = null) {
   return result;
 }
 
-// 持久化图片内容
-async function persistImageContent(message, content, userId, maxFileSizeBytes) {
-  const normalized = normalizeImageIncomingContent(content);
-  if (!normalized) {
-    throw new Error('图片内容格式错误');
-  }
-
-  const originalDecoded = decodeUploadDataUrl(normalized.original, maxFileSizeBytes);
-  const thumbnailDecoded = normalized.thumbnail === normalized.original
-    ? null
-    : decodeUploadDataUrl(normalized.thumbnail, maxFileSizeBytes);
-  const originalPath = await writeBinaryToUpload({
-    category: 'images',
-    id: message.id,
-    buffer: originalDecoded.buffer,
-    mimeType: originalDecoded.mimeType,
-    filenameHint: `original${extensionFromMime(originalDecoded.mimeType) || '.png'}`,
-    suffix: '-orig',
-    userId
-  });
-
-  let thumbnailPath = originalPath;
-  let thumbnailMimeType = originalDecoded.mimeType;
-
-  if (thumbnailDecoded) {
-    thumbnailPath = await writeBinaryToUpload({
-      category: 'images',
-      id: message.id,
-      buffer: thumbnailDecoded.buffer,
-      mimeType: thumbnailDecoded.mimeType,
-      filenameHint: `thumbnail${extensionFromMime(thumbnailDecoded.mimeType) || '.jpg'}`,
-      suffix: '-thumb',
-      userId
-    });
-    thumbnailMimeType = thumbnailDecoded.mimeType;
-  }
-
-  message.content = {
-    thumbnailPath,
-    originalPath,
-    hasOriginal: Boolean(thumbnailDecoded),
-    thumbnailMimeType,
-    originalMimeType: originalDecoded.mimeType
-  };
-}
-
-// 持久化文件内容
-async function persistFileContent(message, content, userId, maxFileSizeBytes) {
-  if (!content || typeof content !== 'object') {
-    throw new Error('文件内容格式错误');
-  }
-
-  if (!isDataUrl(content.dataUrl)) {
-    throw new Error('文件 dataUrl 格式错误');
-  }
-
-  const decoded = decodeUploadDataUrl(content.dataUrl, maxFileSizeBytes);
-  const originalName = sanitizeFilename(content.name || 'file');
-  const filePath = await writeBinaryToUpload({
-    category: 'files',
-    id: message.id,
-    buffer: decoded.buffer,
-    mimeType: decoded.mimeType,
-    filenameHint: originalName,
-    userId
-  });
-
-  message.content = {
-    name: originalName,
-    size: decoded.buffer.length,
-    mimeType: decoded.mimeType,
-    filePath
-  };
-}
-
 module.exports = {
   validateTextContent,
   toPublicMessage,
-  readMessageFilters,
-  UploadSizeError,
-  persistImageContent,
-  persistFileContent
+  readMessageFilters
 };

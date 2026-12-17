@@ -5,7 +5,7 @@ const { isMultiUserMode } = require('../users');
 const { getUserUploadRoot } = require('../storage');
 const { requireAuth } = require('../middleware/auth');
 const authRoutes = require('./auth');
-const { router: messagesRoutes, createMessage } = require('./messages');
+const messagesRoutes = require('./messages');
 const favoritesRoutes = require('./favorites');
 const groupsRoutes = require('./groups');
 const collectionsRoutes = require('./collections');
@@ -65,7 +65,11 @@ function setupApiRoutes(app) {
   // 认证路由
   app.use('/api', authRoutes.router);
 
-  // 消息路由（需要在 /api/messages 路径）
+  // 超限的旧版 JSON 附件请求在进入消息路由前就会被解析器拒绝。
+  app.use('/api/messages', (error, req, res, next) => {
+    if (error.type !== 'entity.too.large' || req.method !== 'POST' || req.path !== '/') return next(error);
+    res.status(413).json({ error: 'JSON 请求体过大，图片和文件请改用 multipart/form-data 上传至 /api/messages/upload' });
+  });
   app.use('/api/messages', apiLimiter, messagesRoutes);
 
   // 收藏路由（需要在 /api/messages 路径，但 favorites.js 已经处理了 /:id/favorite）
@@ -121,8 +125,6 @@ function setupRoutes(app) {
   // 上传文件受控静态路由
   setupUploadRoutes(app);
 
-  // 消息提交支持 JSON 附件，自行按全站设置解析。其他接口沿用 10 MiB 请求体限制。
-  app.post('/api/messages', apiLimiter, createMessage);
   app.use(['/api/collect', '/api/collections', '/collect'], (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();

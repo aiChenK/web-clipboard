@@ -175,7 +175,7 @@ Open the Site-wide Settings (全站设置) section in `/admin` (v1.8.6+). Each s
 | Default share lifetime | 168 hours (7 days), capped at the maximum share lifetime | 1 hour up to the current maximum share lifetime | Becomes the default when the next share is created | None |
 | Maximum share and collection lifetime | 168 hours (7 days) | Positive integer in hours, at least as large as the default share lifetime | Applies to new share and collection links | `SHARE_MAX_EXPIRE_HOURS` |
 | Text message length limit | 100,000 characters | Positive integer in characters | The server uses this limit for the next text message submission | `TEXT_MESSAGE_MAX_LENGTH` |
-| Single-file upload limit | 100 MiB | 1 MiB up to the Node.js runtime limit, typically 188 MiB on 64-bit Node.js | The next form or JSON upload is checked against the actual byte size of each file. Open pages update the displayed limit in real time | None |
+| Single-file upload limit | 100 MiB | At least 1 MiB, with a safe integer byte count | Applies to the next upload on the main page or through a collection link. The main page displays the new limit in real time | None |
 | Disable new shares | Off | On or off | Immediately hides the option to create a share, and the API rejects new share requests | None |
 | Require a share password | Off | On or off | The share dialog immediately requires a password, and the API rejects new shares with a blank password | None |
 | Allow file collection | On | On or off | Turning this off blocks new links and uploads and immediately closes active collection links. Turning it back on leaves those links closed | None |
@@ -186,7 +186,11 @@ Open the Site-wide Settings (全站设置) section in `/admin` (v1.8.6+). Each s
 | Initial WebSocket sync limit | 20 messages | 1–100 messages | On the next connection in single-user mode, or the next join of the user's room in multi-user mode | `SOCKET_SYNC_LIMIT` |
 | Orphan file cleanup interval | 30 minutes | 1–35,791 minutes | Changing the interval cancels the old timer and starts a new one from the time of the save | `FILE_CLEANUP_INTERVAL_MINUTES` |
 
-Enter whole numbers for numeric settings. The validation limit for values listed as positive integers is JavaScript's maximum safe integer, `9007199254740991`. The text length setting controls server-side validation. The main page's text box has a `maxlength` of `100000`. With login protection enabled, JSON request bodies larger than 10 MiB require the `x-access-password` header. Multi-user mode also requires `x-user-id`.
+Enter whole numbers for numeric settings. The validation limit for values listed as positive integers is JavaScript's maximum safe integer, `9007199254740991`. The text length setting controls server-side validation. The main page's text box has a `maxlength` of `100000`.
+
+To allow files up to 1 GiB, set the single-file upload limit to `1024`. Collection links also enforce their remaining quota. If you use a reverse proxy, allow enough space for the entire request, including the file, thumbnail, and form fields.
+
+**Third-party clients** can send text messages (`type: "text"`) to `POST /api/messages` with a JSON body up to 10 MiB. For images and files, send `multipart/form-data` to `POST /api/messages/upload` with the original in `file` and `type` set to `image` or `file`. Images can include a `thumbnail`. If login protection is enabled, include the `x-access-password` header when uploading. Multi-user mode also requires `x-user-id`.
 
 Shortening the retention period prompts for confirmation. The next cleanup removes expired, non-favorite messages along with their attachments and shares. Favorite messages are retained. If both share switches are on, Disable new shares takes precedence. Existing links continue to use their original expiration times and access passwords.
 

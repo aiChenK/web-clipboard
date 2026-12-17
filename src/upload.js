@@ -3,7 +3,7 @@ const path = require('path');
 const multer = require('multer');
 const { STORAGE_ROOT } = require('./config');
 const { getUploadRoot } = require('./storage');
-const { ensureDir, toDateFolder, createMessageId, decodeFilename, sanitizeFilename, extensionFromMime, withPreferredExt, toPosixPath } = require('./utils');
+const { ensureDir, toDateFolder, createMessageId, decodeFilename, sanitizeFilename, extensionFromMime, toPosixPath } = require('./utils');
 
 // Multer 配置用于 multipart/form-data 上传
 const multerStorage = multer.diskStorage({
@@ -83,26 +83,6 @@ async function saveUpload({ id, userId, type, file, thumbnail, collected = false
   }
 }
 
-// 写入二进制文件到上传目录
-async function writeBinaryToUpload({ category, id, buffer, mimeType, filenameHint, suffix = '', userId = null }) {
-  const uploadRoot = getUploadRoot(userId);
-  const dateDir = toDateFolder();
-  const safeHint = sanitizeFilename(filenameHint || 'file');
-  const finalName = withPreferredExt(safeHint, extensionFromMime(mimeType));
-  const parsed = path.parse(finalName);
-  const leaf = category === 'files'
-    ? `${id}-${parsed.name}${parsed.ext}`
-    : `${id}${suffix}${parsed.ext || extensionFromMime(mimeType) || '.bin'}`;
-
-  const relativePath = path.join(category, dateDir, leaf);
-  const absolutePath = path.join(uploadRoot, relativePath);
-
-  await ensureDir(path.dirname(absolutePath));
-  await fs.writeFile(absolutePath, buffer);
-
-  return toPosixPath(relativePath);
-}
-
 // 解析上传文件绝对路径
 function resolveUploadAbsolute(relativePath, userId = null) {
   const uploadRoot = getUploadRoot(userId);
@@ -156,7 +136,6 @@ module.exports = {
   uploadFields,
   saveUpload,
   discardUpload,
-  writeBinaryToUpload,
   resolveUploadAbsolute,
   removeFileIfExists,
   getMessageFileRefs,

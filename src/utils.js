@@ -98,7 +98,7 @@ function decodeDataUrl(dataUrl) {
   return { mimeType, buffer };
 }
 
-// 规范化图片输入内容
+// 旧消息可能直接存储 Data URL，也可能分别存储缩略图和原图。
 function normalizeImageIncomingContent(content) {
   if (isDataUrl(content)) {
     return { thumbnail: content, original: content };
@@ -124,14 +124,6 @@ async function ensureDir(dirPath) {
   await fs.mkdir(dirPath, { recursive: true });
 }
 
-// 添加优先扩展名
-function withPreferredExt(filename, fallbackExt) {
-  const parsed = path.parse(filename || '');
-  const ext = parsed.ext || fallbackExt || '';
-  const base = parsed.name || 'file';
-  return `${base}${ext}`;
-}
-
 // 恒定时间安全字符串比较，防范时序侧信道攻击
 function timingSafeCompare(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -146,7 +138,6 @@ function timingSafeCompare(a, b) {
 
 module.exports = {
   clampPageSize,
-  isDataUrl,
   toPosixPath,
   toUploadUrl,
   toDateFolder,
@@ -157,6 +148,5 @@ module.exports = {
   decodeDataUrl,
   normalizeImageIncomingContent,
   ensureDir,
-  withPreferredExt,
   timingSafeCompare
 };

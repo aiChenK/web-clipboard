@@ -1,5 +1,10 @@
 # Changelog
 
+## 未发布
+
+- **破坏性变更**：`POST /api/messages` 仅接收文本消息，JSON 请求体上限为 10 MiB。原先用 JSON 发送图片或文件的客户端请改用 `POST /api/messages/upload`，以 `multipart/form-data` 提交 `type`（`image` 或 `file`）和 `file`。历史消息和附件可继续读取，无需迁移。
+- **全站设置**：单个文件上传上限默认仍为 100 MiB，可在 `/admin` 调高至 188 MiB 以上。已有设置保持不变，收文件链接仍受各自的总容量限制。
+
 ## 1.11.0（2026-12-16）
 
 - **Features（新特性）**

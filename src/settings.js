@@ -1,11 +1,8 @@
 const fs = require('fs/promises');
 const path = require('path');
-const { constants: { MAX_STRING_LENGTH } } = require('node:buffer');
-const { STORAGE_ROOT, BYTES_PER_MIB, JSON_BODY_LIMIT, MAX_MESSAGE_PAGE_SIZE } = require('./config');
+const { STORAGE_ROOT, BYTES_PER_MIB, MAX_MESSAGE_PAGE_SIZE } = require('./config');
 
 const SETTINGS_FILE = path.join(STORAGE_ROOT, 'settings.json');
-// JSON 图片可包含两个 Base64 文件，需为原图、缩略图和其他字段预留空间。
-const MAX_UPLOAD_SIZE_MIB = Math.floor((MAX_STRING_LENGTH - JSON_BODY_LIMIT) * 3 / (8 * BYTES_PER_MIB));
 // Node.js 超出定时器延迟上限会按 1 毫秒执行。
 const MAX_FILE_CLEANUP_INTERVAL_MINUTES = Math.floor(2_147_483_647 / (60 * 1000));
 const NUMBER_SETTING_LABELS = {
@@ -87,8 +84,8 @@ function parseSettings(input) {
   if (!Number.isSafeInteger(parsed.collectionMaxSizeMiB * BYTES_PER_MIB)) {
     throw new Error('收文件容量上限超出可用范围');
   }
-  if (parsed.uploadMaxFileSizeMiB > MAX_UPLOAD_SIZE_MIB) {
-    throw new Error(`单个文件上传上限不能超过 ${MAX_UPLOAD_SIZE_MIB} MiB`);
+  if (!Number.isSafeInteger(parsed.uploadMaxFileSizeMiB * BYTES_PER_MIB)) {
+    throw new Error('单个文件上传上限超出可用范围');
   }
   if (parsed.messagePageSize > MAX_MESSAGE_PAGE_SIZE || parsed.socketSyncLimit > MAX_MESSAGE_PAGE_SIZE) {
     throw new Error(`消息分页大小和 WebSocket 首次同步条数不能超过 ${MAX_MESSAGE_PAGE_SIZE} 条`);
