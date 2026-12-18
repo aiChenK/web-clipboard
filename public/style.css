@@ -4,8 +4,6 @@
    - 暖纸底色取代「白底紫渐变」，靛蓝是唯一强调色，只给关键动作与焦点
    - 中文衬线做展示字（离线可用、不依赖网络字体），等宽字体承担时间、
      计数、路径与编号
-   - 消息列表做成「账本」：左侧窄栏承载等宽时间与分享，发丝竖线贯穿全列，
-     悬停时白纸抬起 + 强调色书脊；这是本页唯一的记忆点
    ========================================================================== */
 
 :root {
@@ -296,6 +294,7 @@ body::after {
    ========================================================================== */
 
 .container {
+  --gutter: 26px;
   position: relative;
   z-index: 1;
   width: 100%;
@@ -330,7 +329,7 @@ header {
   justify-content: space-between;
   gap: var(--sp-4);
   flex-shrink: 0;
-  padding: 14px var(--sp-5);
+  padding: 14px var(--gutter);
   background: linear-gradient(180deg, var(--surface) 0%, var(--surface-2) 100%);
   border-bottom: 1px solid var(--line);
 }
@@ -347,11 +346,11 @@ header {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   font-family: var(--mono);
-  font-size: var(--fs-100);
+  font-size: var(--fs-300);
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--on-ink);
@@ -365,7 +364,7 @@ header {
 
 header h1 {
   font-family: var(--serif);
-  font-size: 1.125rem;
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: 0.02em;
@@ -385,37 +384,70 @@ header h1 {
   text-overflow: ellipsis;
 }
 
-/* 版本章：等宽小印章，把「版本」从副标题里提出来单独立住 */
-.version-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: var(--surface-2);
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* 页头右侧的发丝延长线，让版本章像贴在尺子末端 */
-.header-side {
+.header-side,
+.user-info {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 4px;
   flex-shrink: 0;
 }
 
-.header-rule {
-  width: 64px;
-  height: 1px;
-  background: var(--line-2);
+.user-info {
+  gap: 9px;
+  margin-right: 6px;
+  padding-right: 18px;
+  border-right: 1px solid var(--line-2);
+  font-size: var(--fs-400);
+}
+
+.user-info .icon {
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+#current-user {
+  max-width: 24vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-info:has(#current-user:empty),
+.container:has(#chat-section:is(.hidden, .selecting)) #settings-toggle {
+  display: none;
+}
+
+.icon {
+  flex-shrink: 0;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
+}
+
+.icon-button,
+.header-side .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.icon-button:hover,
+.header-side .theme-toggle:hover,
+.icon-button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
 }
 
 /* ==========================================================================
@@ -458,22 +490,26 @@ header h1 {
   transition: transform 420ms var(--ease), opacity 220ms ease;
 }
 
-.theme-toggle .ico-sun {
+.theme-toggle.float .ico-sun,
+.header-side .theme-toggle .ico-moon {
   opacity: 1;
   transform: rotate(0deg) scale(1);
 }
 
-.theme-toggle .ico-moon {
+.theme-toggle.float .ico-moon,
+.header-side .theme-toggle .ico-sun {
   opacity: 0;
   transform: rotate(-80deg) scale(0.5);
 }
 
-[data-theme="dark"] .theme-toggle .ico-sun {
+[data-theme="dark"] .theme-toggle.float .ico-sun,
+[data-theme="dark"] .header-side .theme-toggle .ico-moon {
   opacity: 0;
   transform: rotate(80deg) scale(0.5);
 }
 
-[data-theme="dark"] .theme-toggle .ico-moon {
+[data-theme="dark"] .theme-toggle.float .ico-moon,
+[data-theme="dark"] .header-side .theme-toggle .ico-sun {
   opacity: 1;
   transform: rotate(0deg) scale(1);
 }
@@ -758,9 +794,9 @@ html[data-boot="pending"] #chat-section {
   display: flex;
   align-items: center;
   overflow-x: auto;
-  gap: 4px;
+  gap: 30px;
   flex-shrink: 0;
-  padding: 0 var(--sp-4);
+  padding: 0 var(--gutter);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -770,8 +806,8 @@ html[data-boot="pending"] #chat-section {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 46px;
-  padding: 0 16px;
+  height: 50px;
+  padding: 0 1px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -829,7 +865,8 @@ html[data-boot="pending"] #chat-section {
 }
 
 .tab.active .tab-count {
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
 }
 
 .tab.active::after {
@@ -853,6 +890,7 @@ html[data-boot="pending"] #chat-section {
 
 .group-tabs {
   position: relative;
+  gap: inherit;
 }
 
 .group-tabs:empty {
@@ -942,24 +980,18 @@ html[data-boot="pending"] #chat-section {
   opacity: 0.85;
 }
 
-.message-actions .message-group-action.is-protected {
-  border-color: var(--accent-line);
-  background: var(--accent-wash);
+.message-group-action.is-protected {
   color: var(--accent-deep);
 }
 
-.message-actions .message-group-action.is-protected::before {
+.message-group-action.is-protected::before {
   content: "∞";
-  margin-right: 4px;
   font-family: var(--mono);
-  font-size: 0.9em;
-  color: var(--accent);
+  font-size: 1.2em;
 }
 
-.message-actions .message-group-action.is-protected:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-deep);
+.message-group-action.is-protected .icon {
+  display: none;
 }
 
 .group-actions {
@@ -981,10 +1013,12 @@ html[data-boot="pending"] #chat-section {
   cursor: not-allowed;
 }
 
+.action-menu,
 .message-group-menu {
+  --menu-width: 200px;
   position: fixed;
   inset: auto;
-  width: 200px;
+  width: min(var(--menu-width), 100vw - 16px);
   margin: 0;
   padding: 5px;
   border: 1px solid var(--line-2);
@@ -995,6 +1029,35 @@ html[data-boot="pending"] #chat-section {
   overflow-y: auto;
 }
 
+#settings-menu {
+  --menu-width: 264px;
+}
+
+.settings-info,
+.settings-version {
+  padding: 8px 10px;
+  font-size: var(--fs-200);
+  color: var(--muted);
+}
+
+.settings-info {
+  display: grid;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+#settings-user {
+  color: var(--ink);
+  font-size: var(--fs-400);
+}
+
+.settings-version {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
+
+.action-menu button,
 .message-group-menu button {
   display: flex;
   align-items: center;
@@ -1013,10 +1076,25 @@ html[data-boot="pending"] #chat-section {
   cursor: pointer;
 }
 
+.action-menu button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.action-menu .danger {
+  color: var(--danger);
+}
+
+.action-menu button:is(:hover, :focus-visible):enabled,
 .message-group-menu button:hover,
 .message-group-menu button:focus-visible {
   background: var(--accent-soft);
   color: var(--accent-deep);
+}
+
+.action-menu .danger:is(:hover, :focus-visible):enabled {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .message-group-menu button[aria-checked="true"]::after {
@@ -1039,33 +1117,19 @@ html[data-boot="pending"] #chat-section {
   overflow-wrap: anywhere;
 }
 
-#group-retention-hint:not([hidden]) + #favorite-retention-hint {
+.send-group-hint:has(#send-group-hint:empty) {
   display: none;
 }
 
-#insert-newline {
-  display: none;
-}
-
-@media (any-pointer: coarse) {
-  #insert-newline {
-    display: inline-flex;
-    margin-inline-start: var(--sp-2);
-  }
-}
-
-.message-actions .message-group-action {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+#group-retention-hint::before {
+  content: " · ";
 }
 
 .search-bar-panel {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  padding: 10px var(--sp-5);
+  padding: 12px var(--gutter);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   transition: padding var(--t-fast) ease, background var(--t-fast) ease;
@@ -1078,7 +1142,7 @@ html[data-boot="pending"] #chat-section {
 
 .search-controls {
   display: flex;
-  gap: var(--sp-2);
+  gap: 10px;
 }
 
 .message-filters {
@@ -1087,7 +1151,8 @@ html[data-boot="pending"] #chat-section {
 
 #selection-toggle,
 .message-filters summary.btn {
-  height: 38px;
+  height: 40px;
+  color: var(--ink-2);
   border-radius: var(--r-md);
   font-size: var(--fs-300);
   list-style: none;
@@ -1212,9 +1277,9 @@ html[data-boot="pending"] #chat-section {
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 38px;
+  height: 40px;
   padding: 0 12px;
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
@@ -1390,8 +1455,7 @@ mark.search-highlight {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 0 var(--sp-3);
-  background: var(--inset);
+  background: var(--surface-2);
 }
 
 .older-messages-control {
@@ -1437,20 +1501,20 @@ mark.search-highlight {
   color: var(--muted);
 }
 
-/* --- 账本行 ---------------------------------------------------------------
-   左侧 86px 栏放等宽时间与分享按钮，发丝竖线贯穿全列；
-   悬停整行抬成白纸，左缘出现 2px 强调色书脊。
-   ------------------------------------------------------------------------ */
-
+/* 消息列表 */
 .message {
   position: relative;
   display: grid;
-  grid-template-columns: 86px minmax(0, 1fr);
-  column-gap: 16px;
-  padding: 14px var(--sp-5) 14px var(--sp-4);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  padding: 8px var(--gutter) 10px;
   background: transparent;
   border-bottom: 1px solid var(--line);
   transition: background var(--t-fast) ease, box-shadow var(--t-fast) ease;
+}
+
+.message:last-child {
+  border-bottom: none;
 }
 
 .message::before {
@@ -1462,17 +1526,6 @@ mark.search-highlight {
   width: 2px;
   background: transparent;
   transition: background var(--t-fast) ease;
-}
-
-.message::after {
-  content: "";
-  position: absolute;
-  left: 102px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--line);
-  pointer-events: none;
 }
 
 .message:hover {
@@ -1547,23 +1600,17 @@ mark.search-highlight {
   overflow: hidden;
 }
 
-/* 左栏：时间 + 分享 */
 .message-header {
-  grid-column: 1;
+  grid-area: 1 / 1;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  min-height: 32px;
   gap: 6px;
 }
 
 .message-time {
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  font-weight: 500;
-  line-height: 1.5;
-  letter-spacing: 0.03em;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  font: 500 var(--fs-300)/26px var(--mono);
+  color: var(--faint);
   white-space: nowrap;
 }
 
@@ -1571,44 +1618,79 @@ mark.search-highlight {
   color: var(--accent-deep);
 }
 
-.message-share-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--r-xs);
-  background: transparent;
+.message-tools {
+  grid-area: 1 / 3;
+  display: flex;
+  align-self: center;
+  justify-self: end;
+  gap: 6px;
+  margin: -2px -11px -2px 0;
   color: var(--faint);
-  cursor: pointer;
-  opacity: 0.55;
-  transition: opacity var(--t-fast) ease, color var(--t-fast) ease,
-    background var(--t-fast) ease, border-color var(--t-fast) ease;
 }
 
-.message:hover .message-share-btn {
-  opacity: 1;
+@media (min-width: 721px) and (hover: hover) and (not (any-pointer: coarse)) {
+  .message:not(:hover, :focus-within) .message-delete-action {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
-.message-share-btn:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent-line);
-  color: var(--accent-deep);
+.message-delete-action:is(:hover, :focus-visible, :active) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.message-favorite-action.active {
+  color: var(--accent);
+}
+
+.message-favorite-action.active .icon {
+  fill: currentColor;
 }
 
 .share-creation-disabled .message-share-btn {
   display: none;
 }
 
-/* 右栏内容统一落在第 2 列 */
-.message > .message-source,
-.message > .message-content,
-.message > .message-remark-box,
-.message > .message-actions {
-  grid-column: 2;
+.message-group-action {
+  grid-area: 1 / 2;
+  align-self: center;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 2px;
+  gap: 5px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--faint);
+  font: inherit;
+  font-size: var(--fs-200);
+  cursor: pointer;
+}
+
+.message-group-action[hidden] {
+  display: none;
+}
+
+.message-group-action span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-group-action:hover {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.message-body {
+  grid-area: 2 / 1 / 3 / -1;
+  min-width: 0;
+  margin: 2px 0;
 }
 
 .message-content {
@@ -1619,8 +1701,8 @@ mark.search-highlight {
 .message-content.text {
   position: relative;
   max-height: none;
-  font-size: var(--fs-500);
-  line-height: 1.75;
+  font-size: var(--fs-600);
+  line-height: 1.625;
   color: var(--ink);
   letter-spacing: 0.012em;
 }
@@ -1641,39 +1723,48 @@ mark.search-highlight {
 
 /* 文件：一条带角标的纸片 */
 .message-content.file {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--line-3);
-  border-radius: var(--r-sm);
-  background: var(--surface);
-  line-height: 1.35;
+  display: grid;
+  padding-block: 4px;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
   white-space: normal;
 }
 
+.file-icon {
+  grid-row: 1 / 3;
+  color: var(--accent);
+}
+
+.file-icon text {
+  font: bold 9px var(--sans);
+  fill: var(--surface);
+}
+
+.pdf .file-icon {
+  color: var(--danger);
+}
+
 .file-name {
-  font-size: var(--fs-400);
   font-weight: 600;
-  line-height: 1.4;
   color: var(--ink);
-  word-break: break-all;
 }
 
 .file-meta {
-  margin-top: 1px;
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  letter-spacing: 0.03em;
-  color: var(--muted);
+  font-size: var(--fs-200);
+  color: var(--faint);
 }
 
-/* 图片 */
+.message-content.file > :is(audio, video, button) {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-width: 0;
+}
+
 .message-content.image img {
   display: block;
-  max-width: 100%;
-  max-height: 320px;
+  max-width: min(100%, 290px);
+  max-height: 240px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   cursor: pointer;
@@ -1726,6 +1817,21 @@ mark.search-highlight {
 }
 
 /* 行内富文本 */
+.link-only .message-link {
+  font-size: var(--fs-500);
+  font-weight: 400;
+}
+
+.link-only .message-link::after {
+  content: " ↗";
+  font-size: .9em;
+}
+
+.message-body .inline-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .message-link {
   color: var(--accent-deep);
   font-weight: 500;
@@ -1767,71 +1873,44 @@ mark.search-highlight {
   white-space: nowrap;
 }
 
-/* 行内操作：默认是安静的说明文字，悬停才长出边框 */
+/* 消息底部操作 */
 .message-actions {
+  grid-area: 3 / 1 / 4 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  margin-top: var(--sp-2);
-  margin-left: -8px;
+  column-gap: 10px;
+  margin-left: -6px;
 }
 
-.message-actions .btn,
-.message-actions .message-delete-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.message-actions .btn {
   height: 28px;
-  padding: 0 8px;
-  border: 1px solid transparent;
+  padding: 0 5px;
   border-radius: var(--r-xs);
+  border-color: transparent;
   background: transparent;
-  font-family: inherit;
-  font-size: var(--fs-200);
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  line-height: 1;
   color: var(--muted);
-  cursor: pointer;
-  transition: background var(--t-fast) ease, color var(--t-fast) ease,
-    border-color var(--t-fast) ease;
+  font-size: .84375rem;
 }
 
-.message-actions .btn:hover,
-.message-actions .message-delete-action:hover {
-  background: var(--surface-2);
-  border-color: var(--line-2);
-  color: var(--ink);
+@media (min-width: 721px) {
+  .message-actions .btn:has(.icon) {
+    color: var(--accent-deep);
+  }
+
+  .message-actions .btn:has(.icon) + .btn:not(:has(.icon))::before {
+    content: "";
+    height: 13px;
+    margin-left: -12px;
+    margin-right: 5px;
+    border-left: 1px solid var(--line-2);
+  }
 }
 
-.message-actions .message-delete-action {
-  margin-left: auto;
-}
-
-.message-actions .message-delete-action:hover {
-  background: var(--danger-soft);
-  border-color: var(--danger-line);
-  color: var(--danger);
-}
-
-.message-view-action {
-  color: var(--ink-2);
-}
-
-/* 已收藏 / 已备注：软强调底，不用颜色以外的信息也仍由 ★ / 文字表达 */
-.message-actions .message-favorite-action.active,
-.message-actions .message-favorite-action.active:hover {
+.message-actions .btn:hover:not(:disabled) {
   background: var(--accent-soft);
-  border-color: var(--accent-line);
   color: var(--accent-deep);
-}
-
-.message-actions .message-remark-action.has-remark,
-.message-actions .message-remark-action.has-remark:hover {
-  background: var(--surface-2);
-  border-color: var(--line-2);
-  color: var(--ink);
+  border-color: transparent;
 }
 
 /* 备注卡：账本上的便签条 */
@@ -1878,7 +1957,7 @@ mark.search-highlight {
 .input-area {
   position: relative;
   flex-shrink: 0;
-  padding: var(--sp-4) var(--sp-5);
+  padding: 18px var(--gutter);
   background: var(--surface);
   border-top: 1px solid var(--line);
 }
@@ -1920,22 +1999,60 @@ mark.search-highlight {
 }
 
 .input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 94px;
+  align-items: end;
+  column-gap: 12px;
+}
+
+.input-tools {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 3px;
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin: 8px;
+  z-index: 1;
+  color: var(--muted);
+}
+
+.upload-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.upload-btn:focus-within {
+  outline: 2px solid var(--accent);
+}
+
+.upload-btn input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#insert-newline {
+  display: none;
+  width: auto;
+  gap: 5px;
+  font-size: var(--fs-300);
 }
 
 #text-input {
-  flex: 1;
+  grid-area: 1 / 1;
   min-width: 0;
+  min-height: 52px;
   max-height: 116px;
-  padding: 12px 14px;
+  padding: 13px 140px 13px 16px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
-  background: var(--surface-2);
+  background: var(--surface);
   font-family: inherit;
   font-size: var(--fs-500);
-  line-height: 1.55;
+  line-height: 24px;
   color: var(--ink);
   resize: none;
   outline: none;
@@ -1957,24 +2074,13 @@ mark.search-highlight {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.input-row .btn {
-  flex-shrink: 0;
-  height: 46px;
-  padding: 0 20px;
-}
-
-/* 图标按钮：方形纸片，悬停才浮现描边与强调色 */
-.upload-btn,
-.input-row .upload-btn,
-#paste-text {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 46px;
+#send-text {
+  grid-area: 1 / 2;
+  height: 52px;
+  gap: 8px;
   padding: 0;
-  font-size: 1rem;
-  line-height: 1;
-  cursor: pointer;
+  font-size: var(--fs-500);
+  border-radius: var(--r-md);
 }
 
 .action-row {
@@ -2139,42 +2245,32 @@ mark.search-highlight {
    状态条：页脚账本
    ========================================================================== */
 
-.status-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  flex-shrink: 0;
-  padding: 9px var(--sp-5);
-  background: var(--surface-2);
-  border-top: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
+.status-bar,
 .status-bar-left,
 .status-bar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.status-bar {
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 8px calc(var(--gutter) - 6px) 8px var(--gutter);
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-200);
+  color: var(--muted);
 }
 
 .status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0;
-  border-radius: 0;
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  letter-spacing: 0.04em;
+  gap: 8px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
-/* 连接状态用「点 + 文字」双重编码，不只靠颜色 */
 .status::before {
   content: "";
   width: 6px;
@@ -2207,54 +2303,23 @@ mark.search-highlight {
   }
 }
 
-.status.user-info {
-  color: var(--ink-2);
-}
-
-.status.user-info::before {
-  background: var(--accent);
-}
-
-#expire-info,
-#message-count {
-  font-variant-numeric: tabular-nums;
-  color: var(--faint);
-  white-space: nowrap;
+#expire-info:not(:empty) {
+  border-left: 1px solid var(--line-2);
+  padding-left: 14px;
 }
 
 .status-bar .btn {
-  height: 28px;
-  padding: 0 10px;
-  border-color: transparent;
+  height: 37px;
+  padding: 0 6px;
+  color: var(--ink-2);
   background: transparent;
-  font-family: var(--mono);
-  font-size: var(--fs-100);
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: var(--fs-300);
 }
 
 .status-bar .btn:hover:not(:disabled) {
   background: var(--surface);
   border-color: var(--line-2);
-  color: var(--ink);
 }
-
-/* 破坏性动作（清空未收藏）：常态与「缓存 / 分享 / 退出」同一气质，
-   只有瞄准或键盘聚焦时才让红色浮现——危险不该常驻在界面上 */
-.status-bar .btn-danger {
-  background: transparent;
-  border-color: transparent;
-  color: var(--muted);
-}
-
-.status-bar .btn-danger:hover:not(:disabled),
-.status-bar .btn-danger:focus-visible:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger-line);
-  color: var(--danger);
-}
-
-/* 退出按钮与其它账本操作同一套尺寸，交给上面的 .status-bar .btn 规则 */
 
 /* ==========================================================================
    Toast
@@ -2325,7 +2390,8 @@ mark.search-highlight {
    弹窗
    ========================================================================== */
 
-.modal {
+.modal,
+#confirm-modal[open] {
   position: fixed;
   inset: 0;
   z-index: 2000;
@@ -2369,6 +2435,18 @@ mark.search-highlight {
   line-height: 1.7;
   color: var(--ink-2);
   white-space: pre-line;
+}
+
+#confirm-modal {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+}
+
+#confirm-modal::backdrop {
+  background: transparent;
 }
 
 .confirm-modal-content {
@@ -3446,35 +3524,100 @@ body:has(.share-page) {
 }
 
 /* ==========================================================================
-   响应式：< 720px 折叠账本左栏，< 600px 全屏容器
+   响应式布局
    ========================================================================== */
+
+@media (max-width: 720px), (any-pointer: coarse) {
+  .input-tools {
+    grid-area: 1 / 1 / 2 / -1;
+    justify-self: stretch;
+    gap: 7px;
+    margin: 0 0 4px -8px;
+  }
+
+  #insert-newline {
+    display: inline-flex;
+    margin-left: auto;
+    padding: 0 3px;
+  }
+
+  #text-input {
+    grid-area: 2 / 1;
+    padding-right: 13px;
+  }
+
+  #send-text {
+    grid-area: 2 / 2;
+  }
+
+  .action-menu button,
+  .message-group-menu button {
+    min-height: 42px;
+  }
+}
 
 @media (max-width: 720px) {
   .message {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 6px;
-    padding: 12px var(--sp-4) 12px 14px;
+    padding: 8px 17px;
   }
 
-  .message::after {
+  #expire-info {
     display: none;
   }
 
-  .message-header {
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
+  .message-time {
+    font-size: var(--fs-200);
   }
 
-  .message > .message-source,
-  .message > .message-content,
-  .message > .message-remark-box,
-  .message > .message-actions {
-    grid-column: 1;
+  .message-tools {
+    gap: 0;
   }
 
-  .header-rule {
-    display: none;
+  .message-tools .icon-button {
+    width: 40px;
+  }
+
+  .message-actions {
+    justify-content: flex-end;
+    gap: 4px;
+    margin: 2px 0 0;
+  }
+
+  .message-actions .btn {
+    height: 40px;
+  }
+
+  .message-actions .message-primary-action {
+    order: 1;
+    padding-inline: 12px;
+    border-radius: var(--r-sm);
+    background: var(--accent-soft);
+    color: var(--accent-deep);
+    font-size: var(--fs-400);
+    font-weight: 600;
+  }
+
+  .message-actions .message-primary-action:active:not(:disabled) {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .message-content.image img {
+    max-width: min(100%, 208px);
+    max-height: 200px;
+  }
+
+  .link-only .message-link {
+    font-size: .90625rem;
+  }
+
+  .message-content.file {
+    padding-block: 0;
+  }
+
+  .file-icon {
+    width: 31px;
+    height: 37px;
   }
 
   .share-list-modal-content {
@@ -3489,6 +3632,7 @@ body:has(.share-page) {
   }
 
   .container {
+    --gutter: 16px;
     height: 100vh;
     height: 100dvh;
     max-height: none;
@@ -3498,17 +3642,28 @@ body:has(.share-page) {
   }
 
   header {
-    padding: 12px var(--sp-4);
+    padding: 10px 13px 10px 17px;
+    gap: 8px;
+  }
+
+  header .subtitle,
+  .user-info {
+    display: none;
+  }
+
+  .brand {
+    gap: 10px;
   }
 
   header h1 {
-    font-size: 1.0625rem;
+    font-size: 1.125rem;
   }
 
   .brand-mark {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
+    width: 31px;
+    height: 31px;
+    font-size: var(--fs-100);
+    border-radius: 8px;
   }
 
   .section {
@@ -3525,31 +3680,43 @@ body:has(.share-page) {
   }
 
   .tabs {
-    gap: 2px;
-    padding: 0 var(--sp-3);
+    gap: 23px;
+    padding: 0 var(--gutter);
   }
 
   .tab {
     height: 44px;
-    padding: 0 12px;
-    gap: 6px;
+    padding: 0;
+    gap: 5px;
+  }
+
+  .tab-count {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
   }
 
   .search-bar-panel {
-    padding: 8px var(--sp-4);
+    padding: 10px var(--gutter);
   }
 
   .search-input-wrapper {
-    gap: 6px;
-    padding: 0 9px;
+    height: 38px;
+    gap: 7px;
+    padding: 0 10px;
+    border-radius: 9px;
   }
 
   .search-controls {
-    gap: 6px;
+    gap: 7px;
   }
 
-  .search-controls .btn {
-    padding: 0 9px;
+  #selection-toggle,
+  .message-filters summary.btn {
+    height: 38px;
+    padding: 0 10px;
+    gap: 5px;
+    border-radius: 9px;
   }
 
   .search-input-wrapper:has(.search-clear-btn:not(.hidden)) .search-input-icon {
@@ -3561,25 +3728,29 @@ body:has(.share-page) {
   }
 
   .input-area {
-    padding: var(--sp-3) var(--sp-4);
+    padding: 7px var(--gutter) 12px;
   }
 
   .input-row {
-    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) 53px;
+    column-gap: 6px;
   }
 
-  .input-row .btn {
-    height: 42px;
-    padding: 0 12px;
-    font-size: var(--fs-300);
+  #text-input {
+    min-height: 46px;
+    padding: 10px 13px;
+    border-radius: 10px;
+    font-size: var(--fs-600);
   }
 
-  .upload-btn,
-  .input-row .upload-btn,
-  #paste-text {
-    width: 40px;
-    padding: 0;
-    font-size: 0.9375rem;
+  #send-text {
+    height: 46px;
+    font-size: var(--fs-400);
+    border-radius: 10px;
+  }
+
+  #send-text .icon {
+    display: none;
   }
 
   .action-row {
@@ -3587,37 +3758,15 @@ body:has(.share-page) {
   }
 
   .status-bar {
-    padding: 8px var(--sp-4);
+    padding-block: 5px;
   }
 
-  .status-bar .btn {
-    height: 32px;
-    padding: 0 10px;
-  }
-
-  /* 窄屏放下四个按钮会换行：收为两字标签，完整含义留在 title 与确认弹窗里 */
-  .status-bar .btn[data-short] {
-    padding: 0 9px;
-    font-size: 0;
-  }
-
-  .status-bar .btn[data-short]::after {
-    content: attr(data-short);
-    font-size: var(--fs-100);
-    letter-spacing: 0.04em;
-  }
-
-  .status-bar-left,
   .status-bar-right {
     gap: 8px;
   }
 
-  #message-count,
-  #expire-info {
-    display: none;
-  }
-
-  .modal {
+  .modal,
+  #confirm-modal[open] {
     padding: var(--sp-4);
     align-items: flex-end;
   }
@@ -3729,17 +3878,20 @@ body:has(.share-page) {
   }
 }
 
-/* 触屏：没有 hover 也要能看见分享与删除入口 */
-@media (hover: none) {
-  .message-share-btn {
-    opacity: 1;
-    color: var(--muted);
+/* 窄屏为搜索关键词、结果计数和分组名留出空间。 */
+@media (max-width: 374px) {
+  .search-controls .btn .icon {
+    display: none;
+  }
+
+  .message {
+    column-gap: 6px;
+  }
+
+  .message-tools .icon-button {
+    width: 36px;
   }
 }
-
-/* ==========================================================================
-   降级：尊重系统「减少动态效果」
-   ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -3763,7 +3915,8 @@ body:has(.share-page) {
 .selection-bar,
 .selecting .status-bar,
 .selecting .message-actions,
-.selecting .message-share-btn {
+.selecting .message-tools,
+.selecting .message-group-action {
   display: none;
 }
 
@@ -4093,12 +4246,6 @@ body:has(.share-page) {
 }
 
 /* 收文件与来源筛选 */
-@media (min-width: 721px) {
-  .message:has(.message-source) .message-header {
-    grid-row: span 2;
-  }
-}
-
 .message-source {
   color: var(--accent-deep);
   font-size: var(--fs-300);
@@ -4197,15 +4344,4 @@ body:has(.share-page) {
 .collection-item .share-list-item-actions {
   flex-wrap: wrap;
   margin-top: 4px;
-}
-
-@media (max-width: 640px) {
-  .status-bar {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
-  .status-bar-right {
-    gap: 4px;
-  }
 }

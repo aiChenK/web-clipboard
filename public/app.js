@@ -57,10 +57,12 @@ import {
 import {
   createMessageElement,
   updateFavoriteButton,
+  updateRemarkButton,
   updateMessageSelection,
   updateMessageGroupLabel
 } from './js/components/message-item.js';
 
+import { bindActionMenu } from './js/components/action-menu.js';
 import { GroupControls } from './js/components/groups.js';
 
 // ========== DOM 元素引用 ==========
@@ -84,6 +86,8 @@ const clearAllBtn = document.getElementById('clear-all');
 const logoutBtn = document.getElementById('logout-btn');
 const clearCacheBtn = document.getElementById('clear-cache-btn');
 const currentUserEl = document.getElementById('current-user');
+const settingsMenu = document.getElementById('settings-menu');
+const confirmModal = document.getElementById('confirm-modal');
 const connectionStatus = document.getElementById('connection-status');
 const messageCount = document.getElementById('message-count');
 const uploadLimitInfo = document.getElementById('upload-limit-info');
@@ -121,6 +125,22 @@ let expireCheckInterval = null;
 let toastTimeout = null;
 let uploadNotice = null;
 let uploadRefreshTimer;
+
+bindActionMenu(document.getElementById('settings-toggle'), settingsMenu);
+const narrowScreen = window.matchMedia('(max-width: 600px)');
+const searchPlaceholder = searchInput.placeholder;
+function updateSearchPlaceholder() {
+  searchInput.placeholder = narrowScreen.matches ? '搜索消息…' : searchPlaceholder;
+}
+updateSearchPlaceholder();
+narrowScreen.addEventListener('change', updateSearchPlaceholder);
+
+function closeActionMenu() {
+  document.querySelector('.action-menu:popover-open')?.hidePopover();
+}
+window.addEventListener('resize', closeActionMenu);
+messagesList.addEventListener('scroll', closeActionMenu);
+favoritesList.addEventListener('scroll', closeActionMenu);
 
 // ========== 提示与通知 ==========
 export function showToast(message) {
@@ -498,7 +518,15 @@ function createMessageRow(msg, isFavoritesView = false) {
     onOpenShare: (m) => shareModal.open(m),
     onMoveGroup: (m, button, focus) => groupControls.openMoveMenu(m, button, focus),
     onToggleFavorite: (id) => handleToggleFavorite(id),
-    onDelete: (id) => handleDeleteMessage(id),
+    onDelete: (id) => {
+      if (window.matchMedia('(max-width: 720px), (any-pointer: coarse), (hover: none)').matches) {
+        showConfirmModal('确定删除这条消息吗？', () => handleDeleteMessage(id), {
+          hint: '附件和分享将一并删除，无法撤销。'
+        });
+        return;
+      }
+      handleDeleteMessage(id);
+    },
     onToast: showToast,
     imageObserver
   });
@@ -668,10 +696,7 @@ function updateSingleMessageRemark(id, remark) {
     const msgEl = container.querySelector(`.message[data-id="${CSS.escape(id)}"]`);
     if (msgEl) {
       const remarkBtn = msgEl.querySelector('.message-remark-action');
-      if (remarkBtn) {
-        remarkBtn.classList.toggle('has-remark', Boolean(remark));
-        remarkBtn.title = remark ? '修改备注' : '添加备注';
-      }
+      if (remarkBtn) updateRemarkButton(remarkBtn, remark);
       const remarkBox = msgEl.querySelector('.message-remark-box');
       if (remarkBox) {
         remarkBox.classList.toggle('hidden', !remark);
@@ -974,53 +999,32 @@ async function updateCacheButtonDisplay() {
   }
 }
 
-function showConfirmModal(message, onConfirm, { hint = '' } = {}) {
-  const modal = document.getElementById('confirm-modal');
-  const modalMessage = document.getElementById('modal-message');
-  const modalHint = document.getElementById('modal-hint');
-  const cancelBtn = document.getElementById('modal-cancel');
-  const confirmBtn = document.getElementById('modal-confirm');
+let pendingConfirmation = null;
 
-  if (!modal || !confirmBtn || !cancelBtn) {
-    if (window.confirm(message)) {
-      onConfirm();
-    }
+confirmModal.addEventListener('click', (event) => {
+  if (event.target === confirmModal) confirmModal.close();
+});
+
+confirmModal.addEventListener('close', () => {
+  const onConfirm = pendingConfirmation;
+  pendingConfirmation = null;
+  if (confirmModal.returnValue === 'confirm') onConfirm();
+});
+
+function showConfirmModal(message, onConfirm, { hint = '' } = {}) {
+  if (pendingConfirmation) return;
+  if (!confirmModal.showModal) {
+    if (window.confirm(message)) onConfirm();
     return;
   }
 
-  if (modalMessage) modalMessage.textContent = message;
-
-  if (modalHint) {
-    if (hint) {
-      modalHint.textContent = hint;
-      modalHint.classList.remove('hidden');
-    } else {
-      modalHint.textContent = '';
-      modalHint.classList.add('hidden');
-    }
-  }
-
-  modal.classList.remove('hidden');
-
-  const closeModal = () => {
-    modal.classList.add('hidden');
-    cancelBtn.removeEventListener('click', closeModal);
-    confirmBtn.removeEventListener('click', handleConfirm);
-    modal.removeEventListener('click', onBackdropClick);
-  };
-
-  const handleConfirm = () => {
-    closeModal();
-    onConfirm();
-  };
-
-  const onBackdropClick = (e) => {
-    if (e.target === modal) closeModal();
-  };
-
-  cancelBtn.addEventListener('click', closeModal);
-  confirmBtn.addEventListener('click', handleConfirm);
-  modal.addEventListener('click', onBackdropClick);
+  document.getElementById('modal-message').textContent = message;
+  const modalHint = document.getElementById('modal-hint');
+  modalHint.textContent = hint;
+  modalHint.classList.toggle('hidden', !hint);
+  pendingConfirmation = onConfirm;
+  confirmModal.returnValue = '';
+  confirmModal.showModal();
 }
 
 if (clearCacheBtn) {
@@ -1058,7 +1062,7 @@ if (clearCacheBtn) {
 // ========== 上传队列与媒体处理 ==========
 function renderUploadLimit(maxSizeMiB) {
   if (uploadLimitInfo && maxSizeMiB) {
-    uploadLimitInfo.textContent = ` · 单个文件上限 ${maxSizeMiB} MiB`;
+    uploadLimitInfo.textContent = `单个文件上限 ${maxSizeMiB} MiB`;
   }
 }
 
@@ -1277,7 +1281,7 @@ if (fileInput) {
 
 // 粘贴文件与图片
 document.addEventListener('paste', (e) => {
-  if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
+  if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
 
@@ -1300,7 +1304,7 @@ let dragCounter = 0;
 if (dropZone) {
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
-    if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
     dragCounter++;
     if (dropOverlay) dropOverlay.classList.remove('hidden');
   });
@@ -1321,7 +1325,7 @@ if (dropZone) {
     dragCounter = 0;
     if (dropOverlay) dropOverlay.classList.add('hidden');
 
-    if (pluginManager.isOpen || batchActions.dialog.open || collectionModal.modal.offsetHeight) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
     const dt = e.dataTransfer;
     if (dt && dt.files && dt.files.length > 0) {
       enqueueFilesForUpload(dt.files);
@@ -1657,6 +1661,7 @@ function showAuthForm() {
 }
 
 function logout(showMessage = true) {
+  if (confirmModal.open) confirmModal.close();
   pluginManager.close();
   exitSelection(false);
   const prevUserId = state.userId;
@@ -1701,7 +1706,9 @@ function logout(showMessage = true) {
   state.userId = null;
   state.displayName = '';
 
-  if (currentUserEl) currentUserEl.classList.add('hidden');
+  closeActionMenu();
+  currentUserEl.textContent = '';
+  document.getElementById('settings-user').textContent = '';
   showAuthForm();
 
   if (showMessage) showToast('已退出登录');
@@ -1735,9 +1742,9 @@ function enterApp() {
   if (chatSection) chatSection.classList.remove('hidden');
   state.isAuthenticated = true;
 
-  if (state.currentMode === 'multi' && state.userId && currentUserEl) {
-    currentUserEl.textContent = `👤 ${state.displayName || state.userId}`;
-    currentUserEl.classList.remove('hidden');
+  if (state.currentMode === 'multi' && state.userId) {
+    currentUserEl.textContent = state.displayName || state.userId;
+    document.getElementById('settings-user').textContent = currentUserEl.textContent;
   }
 
   connectSocket();
@@ -1887,7 +1894,8 @@ state.on('imageProcessingChange', (count) => {
 // 原生 dialog 自行处理 Escape，页面弹层优先于多选。
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (pluginManager.isOpen || batchActions.dialog.open || e.defaultPrevented || e.repeat) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || e.defaultPrevented || e.repeat) return;
+    if (document.querySelector('.action-menu:popover-open')) return;
     if (batchActions.more.getAttribute('aria-expanded') === 'true') {
       batchActions.closeMenu();
       batchActions.more.focus();
@@ -1905,12 +1913,6 @@ document.addEventListener('keydown', (e) => {
     collectionModal.close();
     shareListModal.close();
     groupControls.close();
-    const confirmModal = document.getElementById('confirm-modal');
-    if (confirmModal && !confirmModal.classList.contains('hidden')) {
-      const cancelBtn = document.getElementById('modal-cancel');
-      if (cancelBtn) cancelBtn.click();
-      else confirmModal.classList.add('hidden');
-    }
   }
 });
 

@@ -1,4 +1,5 @@
 import { state } from '../state.js';
+import { positionMenu } from './action-menu.js';
 import { collectionRequest, fetchGroups, saveGroup, deleteGroup, reorderGroups, moveMessageToGroup } from '../api.js';
 
 const EXPIRED_MESSAGES_HINT = '已超过保留期的未收藏消息会在下一轮自动清理时删除。';
@@ -100,16 +101,17 @@ export class GroupControls {
       }
     });
     document.addEventListener('pointerout', (event) => {
-      if (event.pointerType === 'mouse' && this.menuButton && event.target.closest('.message-group-action') === this.menuButton && !this.menu.contains(event.relatedTarget)) {
+      if (event.pointerType !== 'mouse' || !this.menuButton?.contains(event.target)) return;
+      if (!this.menuButton.contains(event.relatedTarget) && !this.menu.contains(event.relatedTarget)) {
         this.scheduleMenuClose();
       }
     });
-    document.addEventListener('pointerdown', (event) => {
-      if (!this.menu.contains(event.target) && event.target !== this.menuButton) this.closeMoveMenu();
-    });
-    document.addEventListener('focusin', (event) => {
-      if (event.target !== this.menuButton && !this.menu.contains(event.target)) this.closeMoveMenu();
-    });
+    const closeOutside = (event) => {
+      if (!this.menuButton || this.menu.contains(event.target) || this.menuButton.contains(event.target)) return;
+      this.closeMoveMenu();
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
     document.addEventListener('scroll', (event) => {
       if (event.target !== this.menu) this.closeMoveMenu();
     }, true);
@@ -180,7 +182,7 @@ export class GroupControls {
     addButton.disabled = state.groups.length >= state.maxGroups;
     addButton.title = addButton.disabled ? `最多创建 ${state.maxGroups} 个分组` : '新建分组';
     document.getElementById('group-actions').classList.toggle('hidden', !group);
-    document.getElementById('send-group-hint').textContent = group ? `发送到：${group.name} · ` : '';
+    document.getElementById('send-group-hint').textContent = group ? `发送到：${group.name}` : '';
     const retentionHint = document.getElementById('group-retention-hint');
     if (retentionHint) retentionHint.hidden = !group?.neverExpire;
     this.renderExpiry();
@@ -481,6 +483,7 @@ export class GroupControls {
     } else {
       expireInfo.textContent = '';
     }
+    document.getElementById('settings-expiry').textContent = expireInfo.textContent;
   }
 
   updateCounts() {
@@ -575,10 +578,7 @@ export class GroupControls {
         option.addEventListener('click', () => this.move(message.id, group.id));
         this.menu.appendChild(option);
       }
-      const rect = button.getBoundingClientRect();
-      this.menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-      this.menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 216))}px`;
-      this.menu.style.maxHeight = `${rect.top - 14}px`;
+      positionMenu(this.menu, button, 'left');
       this.menu.showPopover();
       button.setAttribute('aria-expanded', 'true');
     }
@@ -593,7 +593,7 @@ export class GroupControls {
   closeMoveMenu() {
     clearTimeout(this.menuCloseTimer);
     this.menu.hidePopover();
-    if (this.menuButton) this.menuButton.setAttribute('aria-expanded', 'false');
+    this.menuButton?.setAttribute('aria-expanded', 'false');
     this.menuButton = null;
   }
 

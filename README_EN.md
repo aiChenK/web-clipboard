@@ -220,15 +220,15 @@ Without migration, single-user data stays on disk but is never read.
 
 1. **Access / Login**: Open the page (instant entry in password-free mode; single-user mode asks for a password, multi-user mode asks for username + password; session expiration duration is configurable).
 2. **Send Text**: Type in the input box, press Enter or click "Send"; supports markdown code and link highlighting.
-3. **Clipboard Interaction**: Click "Paste" to load clipboard text; press `Ctrl/Cmd + V` anywhere on the page to auto-focus and load the clipboard contents.
-4. **Send Images & Files**: Paste a screenshot directly (`Ctrl/Cmd + V` works anywhere on the page), or click 🖼️ to pick images; click the attachment 📎 icon to upload images, audio, video, or files.
+3. **Copy and paste** — Click “Copy” or “Copy Link” below a message. On phones, the copy and file download buttons appear at the bottom right of each message. To paste text, click the clipboard icon or press `Ctrl/Cmd + V` anywhere on the page.
+4. **Send images and files** — Paste a screenshot or click the image icon to choose pictures. Use the paperclip to upload images, audio, video, or other files. On phones, the toolbar sits above the text box.
 5. **Media Actions**: Click images to preview full size, copy thumbnails or original images with one click; audio/video can be played inline within cards.
 6. **Search & Filter**: Type keywords in the top search bar for instant search, or click category pills (Text/Image/Video/File) to browse.
-7. **Message Remarks**: Click "Remark" on a card to add or edit notes with instant multi-device sync.
+7. **Notes and groups**: Click the pencil icon to add or edit a note, or click an existing note to edit it. Once you’ve created a group, hover over or click “分组” or the current group name on a message to move it.
 8. **Share Messages**: Click "Share" to create a link with optional passwords and expiration; manage them in "My Shares".
 9. **Batch actions** — Click "Multi-select" next to the search bar. Nothing is selected initially. Check the messages you want and choose an action from the bottom bar, under "More" on narrow screens. **Batch deletion is permanent.** Confirming deletes all selected messages and their attachments, including favorites and messages in groups that never expire. Related share links stop working.
 10. **Stitch images** — Select at least two images and no other message types, then click "Stitch Images". The preview follows your selection order. Adjust the order and layout, then copy or download the PNG. The originals stay unchanged and the app does not send the result as a message.
-11. **Manage & Logout**: Hover over message cards to delete a single message; click "Clear Unfavorited" in the footer to clear history (favorites are kept, and the confirmation dialog states how many will be deleted and kept); click "Logout" to sign out and clear saved credentials.
+11. **Manage & Logout**: On desktop, hover over a message and click the trash icon to the left of the star to delete it immediately. On touchscreens and narrow screens, the icon is always visible and deletion requires confirmation. Deletion is permanent. Open Settings in the upper right to check the upload limit, clear the local cache, clear unfavorited messages, or sign out in password-protected mode. The confirmation shows the scope and how many messages will be deleted and kept.
 
 ### Collect Files
 

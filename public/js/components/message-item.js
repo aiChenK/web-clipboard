@@ -45,26 +45,38 @@ export function createMessageElement(msg, {
   checkbox.addEventListener('change', () => onToggleSelection(msg.id));
   headerEl.appendChild(choice);
 
-  // 分享按钮放在头部右侧
-  const shareBtn = document.createElement('button');
-  shareBtn.className = 'message-share-btn';
-  shareBtn.title = '分享';
-  shareBtn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`;
-  shareBtn.addEventListener('click', () => onOpenShare && onOpenShare(msg));
-  headerEl.appendChild(shareBtn);
+  const tools = document.createElement('div');
+  tools.className = 'message-tools';
+  tools.innerHTML = `
+    <button type="button" class="icon-button message-delete-action" aria-label="删除消息" title="删除消息">
+      <svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/></svg>
+    </button>
+    <button type="button" class="icon-button message-favorite-action">
+      <svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.6 3.03 6.16 6.81.97-4.93 4.8 1.17 6.78L12 18.1l-6.08 3.21 1.17-6.78-4.93-4.8 6.81-.97Z"/></svg>
+    </button>
+    <button type="button" class="icon-button message-share-btn" aria-label="分享" title="分享">
+      <svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.8"/><circle cx="6" cy="12" r="2.8"/><circle cx="18" cy="19" r="2.8"/><path d="M8.5 10.6 15.5 6.5M8.5 13.4l7 4.1"/></svg>
+    </button>
+    <button type="button" class="icon-button message-remark-action">
+      <svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M17.5 3.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>
+    </button>
+  `;
+  tools.querySelector('.message-delete-action').addEventListener('click', () => onDelete?.(msg.id));
+  const favoriteBtn = tools.querySelector('.message-favorite-action');
+  updateFavoriteButton(favoriteBtn, msg.favorite);
+  favoriteBtn.addEventListener('click', () => onToggleFavorite?.(msg.id));
+  tools.querySelector('.message-share-btn').addEventListener('click', () => onOpenShare?.(msg));
 
+  const remarkBtn = tools.querySelector('.message-remark-action');
+  updateRemarkButton(remarkBtn, msg.remark);
+  remarkBtn.addEventListener('click', () => onOpenRemark?.(msg));
+
+  const body = document.createElement('div');
+  body.className = 'message-body';
   const actionsEl = document.createElement('div');
   actionsEl.className = 'message-actions';
-
-  const deleteBtn = document.createElement('button');
-  deleteBtn.className = 'message-delete-action';
-  deleteBtn.textContent = '删除';
-  deleteBtn.addEventListener('click', () => onDelete && onDelete(msg.id));
-
-  const favoriteBtn = document.createElement('button');
-  favoriteBtn.className = 'btn btn-secondary message-favorite-action';
-  updateFavoriteButton(favoriteBtn, msg.favorite);
-  favoriteBtn.addEventListener('click', () => onToggleFavorite && onToggleFavorite(msg.id));
+  const primaryActionClass = 'btn btn-secondary message-primary-action';
+  const copyIcon = '<svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="12.5" height="12.5" rx="2.5"/><path d="M15.5 5V4.9A1.9 1.9 0 0 0 13.6 3H5.4A2.4 2.4 0 0 0 3 5.4v8.2a1.9 1.9 0 0 0 1.9 1.9H5"/></svg>';
 
   // 根据类型渲染内容主体
   if (msg.type === 'text') {
@@ -89,8 +101,7 @@ export function createMessageElement(msg, {
       });
     }
 
-    messageEl.appendChild(headerEl);
-    messageEl.appendChild(contentEl);
+    body.appendChild(contentEl);
 
     requestAnimationFrame(() => {
       if (contentEl.scrollHeight > 185 && !contentEl.classList.contains('is-collapsed')) {
@@ -121,8 +132,10 @@ export function createMessageElement(msg, {
     }
 
     const copyBtn = document.createElement('button');
-    copyBtn.className = 'btn btn-secondary';
-    copyBtn.textContent = '复制';
+    copyBtn.className = primaryActionClass;
+    const onlyLink = contentEl.childNodes.length === 1 && contentEl.firstElementChild?.matches('.message-link');
+    if (onlyLink) contentEl.classList.add('link-only');
+    copyBtn.innerHTML = copyIcon + (onlyLink ? '复制链接' : '复制');
     copyBtn.addEventListener('click', () => copyTextToClipboard(msg.content, onToast));
     actionsEl.appendChild(copyBtn);
 
@@ -169,8 +182,7 @@ export function createMessageElement(msg, {
       img.src = imageData.thumbnail;
     }
 
-    messageEl.appendChild(headerEl);
-    messageEl.appendChild(wrapper);
+    body.appendChild(wrapper);
 
     if (imageData.hasOriginal) {
       const copyThumbBtn = document.createElement('button');
@@ -185,15 +197,14 @@ export function createMessageElement(msg, {
       });
 
       const copyOriginalBtn = document.createElement('button');
-      copyOriginalBtn.className = 'btn btn-secondary';
-      copyOriginalBtn.textContent = '复制原图';
+      copyOriginalBtn.className = primaryActionClass;
+      copyOriginalBtn.innerHTML = copyIcon + '复制原图';
       copyOriginalBtn.addEventListener('click', () => copyOriginalImageWithFallback(msg, onToast));
-      actionsEl.appendChild(copyThumbBtn);
-      actionsEl.appendChild(copyOriginalBtn);
+      actionsEl.append(copyOriginalBtn, copyThumbBtn);
     } else {
       const copyImageBtn = document.createElement('button');
-      copyImageBtn.className = 'btn btn-secondary';
-      copyImageBtn.textContent = '复制图片';
+      copyImageBtn.className = primaryActionClass;
+      copyImageBtn.innerHTML = copyIcon + '复制图片';
       copyImageBtn.addEventListener('click', () => {
         copyImageToClipboard(imageData.thumbnail, {
           successToast: '图片已复制到剪贴板',
@@ -208,6 +219,18 @@ export function createMessageElement(msg, {
     const fileData = utils ? utils.getFileContent(msg.content) : msg.content;
     const contentEl = document.createElement('div');
     contentEl.className = 'message-content file';
+    const isPdf = fileData.mimeType === 'application/pdf' || /\.pdf$/i.test(fileData.name);
+    contentEl.innerHTML = `
+      <svg class="file-icon" width="35" height="41" viewBox="0 0 35 41" fill="none" aria-hidden="true">
+        <path d="M7 1h13l11 11v24a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Z"
+          fill="currentColor" fill-opacity=".07" stroke="currentColor" stroke-opacity=".6" stroke-width="1.4"/>
+        <path d="M20 1v8a3 3 0 0 0 3 3h8" stroke="currentColor" stroke-opacity=".6" stroke-width="1.4"/>
+        <rect y="18" width="29" height="15" rx="3" fill="currentColor"/>
+        <text x="14.5" y="29" text-anchor="middle"></text>
+      </svg>`;
+    contentEl.classList.toggle('pdf', isPdf);
+    const extension = fileData.name.match(/\.([a-z0-9]{1,4})$/i)?.[1];
+    contentEl.querySelector('text').textContent = isPdf ? 'PDF' : extension?.toUpperCase() || 'FILE';
     const nameEl = document.createElement('div');
     nameEl.className = 'file-name';
     if (utils && searchKeyword) {
@@ -219,7 +242,9 @@ export function createMessageElement(msg, {
     const metaEl = document.createElement('div');
     metaEl.className = 'file-meta';
     const sizeStr = utils ? utils.formatFileSize(fileData.size) : `${fileData.size} B`;
-    metaEl.textContent = `${sizeStr}${fileData.mimeType ? ` · ${fileData.mimeType}` : ''}`;
+    const fileType = isPdf ? 'PDF 文档' : fileData.mimeType;
+    metaEl.textContent = fileType ? `${sizeStr} · ${fileType}` : sizeStr;
+    metaEl.title = fileData.mimeType;
 
     contentEl.appendChild(nameEl);
     contentEl.appendChild(metaEl);
@@ -288,8 +313,7 @@ export function createMessageElement(msg, {
       contentEl.appendChild(videoEl);
     }
 
-    messageEl.appendChild(headerEl);
-    messageEl.appendChild(contentEl);
+    body.appendChild(contentEl);
   }
 
   if (msg.collectionSource) {
@@ -297,17 +321,19 @@ export function createMessageElement(msg, {
     source.className = 'message-source';
     const { name, uploaderName } = msg.collectionSource;
     source.textContent = ['来自上传', name, uploaderName].filter(Boolean).join(' · ');
-    headerEl.after(source);
+    body.prepend(source);
   }
 
   if (msg.type === 'file' || (msg.type === 'image' && msg.collectionSource)) {
     const downloadLabel = msg.type === 'image' ? '下载原图' : '下载文件';
     const downloadBtn = document.createElement('button');
-    downloadBtn.className = 'btn btn-secondary';
-    downloadBtn.textContent = downloadLabel;
+    downloadBtn.className = msg.type === 'file' ? primaryActionClass : 'btn btn-secondary';
+    downloadBtn.innerHTML = '<svg class="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"/></svg><span></span>';
+    const label = downloadBtn.querySelector('span');
+    label.textContent = downloadLabel;
     downloadBtn.addEventListener('click', async () => {
       downloadBtn.disabled = true;
-      downloadBtn.textContent = '准备下载…';
+      label.textContent = '准备下载…';
       try {
         const downloadUrl = `/api/messages/${msg.id}/file-download/browser`;
         const response = await authFetch(downloadUrl, { method: 'POST' });
@@ -324,44 +350,33 @@ export function createMessageElement(msg, {
         if (onToast) onToast('下载失败，请稍后重试');
       } finally {
         downloadBtn.disabled = false;
-        downloadBtn.textContent = downloadLabel;
+        label.textContent = downloadLabel;
       }
     });
     actionsEl.appendChild(downloadBtn);
   }
 
-  // 备注按钮与备注卡片
-  const remarkBtn = document.createElement('button');
-  remarkBtn.className = 'btn btn-secondary message-remark-action';
-  if (msg.remark) {
-    remarkBtn.classList.add('has-remark');
-  }
-  remarkBtn.textContent = '📝 备注';
-  remarkBtn.title = msg.remark ? '修改备注' : '添加备注';
-  remarkBtn.addEventListener('click', () => onOpenRemark && onOpenRemark(msg));
-  actionsEl.appendChild(remarkBtn);
-
   const groupBtn = document.createElement('button');
-  groupBtn.className = 'btn btn-secondary message-group-action';
+  groupBtn.className = 'message-group-action';
+  groupBtn.innerHTML = '<svg class="icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5v-13A1.5 1.5 0 0 1 4.5 4H9l2.5 3h8A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/></svg><span></span>';
   updateMessageGroupLabel(groupBtn, msg.groupId);
   groupBtn.setAttribute('aria-haspopup', 'menu');
   groupBtn.setAttribute('aria-controls', 'message-group-menu');
   groupBtn.setAttribute('aria-expanded', 'false');
   groupBtn.addEventListener('pointerenter', (event) => {
-    if (event.pointerType === 'mouse' && onMoveGroup) onMoveGroup(msg, groupBtn);
+    if (event.pointerType === 'mouse' && !document.querySelector('.action-menu:popover-open')) {
+      onMoveGroup?.(msg, groupBtn);
+    }
   });
-  groupBtn.addEventListener('click', () => onMoveGroup && onMoveGroup(msg, groupBtn));
+  // 键盘触发的点击没有鼠标连击次数，打开后将焦点移入菜单。
+  groupBtn.addEventListener('click', (event) => onMoveGroup?.(msg, groupBtn, event.detail === 0));
   groupBtn.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
       if (onMoveGroup) onMoveGroup(msg, groupBtn, true);
     }
   });
-  actionsEl.appendChild(groupBtn);
-
-  actionsEl.appendChild(favoriteBtn);
   actionsEl.append(...messageActions);
-  actionsEl.appendChild(deleteBtn);
 
   const remarkBoxEl = document.createElement('div');
   remarkBoxEl.className = 'message-remark-box' + (msg.remark ? '' : ' hidden');
@@ -380,8 +395,8 @@ export function createMessageElement(msg, {
     if (onOpenRemark) onOpenRemark(msg);
   });
 
-  messageEl.appendChild(remarkBoxEl);
-  messageEl.appendChild(actionsEl);
+  body.appendChild(remarkBoxEl);
+  messageEl.append(headerEl, groupBtn, tools, body, actionsEl);
 
   return messageEl;
 }
@@ -395,19 +410,23 @@ export function updateMessageSelection(row, position) {
 
 export function updateFavoriteButton(button, favorite) {
   button.classList.toggle('active', favorite);
-  button.classList.toggle('favorited', favorite);
-  button.textContent = favorite ? '★ 已收藏' : '☆ 收藏';
-  button.title = favorite ? '取消收藏' : '添加收藏';
+  button.title = favorite ? '取消收藏' : '收藏';
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(Boolean(favorite)));
+}
+
+export function updateRemarkButton(button, remark) {
+  button.title = remark ? '修改备注' : '添加备注';
+  button.setAttribute('aria-label', button.title);
 }
 
 export function updateMessageGroupLabel(button, groupId) {
   const group = state.groups.find((item) => item.id === groupId);
-  button.textContent = group ? `分组：${group.name}` : '移到分组';
+  button.hidden = state.groups.length === 0;
+  button.querySelector('span').textContent = group?.name || '分组';
   const isProtected = Boolean(group?.neverExpire);
   button.classList.toggle('is-protected', isProtected);
-  if (isProtected) {
-    button.title = `分组「${group.name}」消息不自动过期`;
-  } else {
-    button.removeAttribute('title');
-  }
+  button.title = group ? `移动分组「${group.name}」` : '移动分组';
+  if (isProtected) button.title += '（不自动过期）';
+  button.setAttribute('aria-label', button.title);
 }
