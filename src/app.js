@@ -13,7 +13,8 @@ function createApp() {
   // 安全响应头（完整 CSP 需先梳理前端 blob:/data: 资源依赖，暂以专项任务另行启用）
   app.use(helmet({
     contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false
+    crossOriginEmbedderPolicy: false,
+    strictTransportSecurity: false // HSTS 会影响同一域名的所有端口，由 Nginx 统一管理
   }));
 
   const server = http.createServer(app);
