@@ -1,7 +1,7 @@
 const rateLimit = require('express-rate-limit');
 
 // 针对登录验证 /api/auth 的防爆破限制：每个 IP 每 1 分钟最多失败 5 次
-// skipSuccessfulRequests：登录成功（含启动时的静默校验）不占用配额，只统计失败
+// skipSuccessfulRequests：登录成功不占用配额，只统计失败
 const authLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 分钟
   max: 5, // 限制 5 次

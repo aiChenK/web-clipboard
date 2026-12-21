@@ -8,6 +8,7 @@ class StateManager {
     this.displayName = '';
     this.currentMode = 'single'; // 'single' 或 'multi'
     this.isAuthenticated = false;
+    this.webSession = null;
     this.requirePassword = true;
     this.currentTab = 'messages'; // 'messages' 或 'favorites'
     

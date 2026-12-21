@@ -62,6 +62,8 @@ function setupUploadRoutes(app) {
 
 // 设置 API 路由
 function setupApiRoutes(app) {
+  app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+
   // 认证路由
   app.use('/api', authRoutes.router);
 

@@ -2,28 +2,27 @@
  * API 网络请求模块 (封装鉴权与通信)
  */
 
-import { STORAGE_KEYS } from './config.js';
 import { getClientId } from './client.js';
 import { getSocket } from './socket.js';
 import { state } from './state.js';
 
 // 统一的带凭证 Fetch 包装器
 export async function authFetch(url, options = {}) {
-  const headers = { ...options.headers };
-  const savedPassword = localStorage.getItem(STORAGE_KEYS.PASSWORD);
-  const savedUserId = localStorage.getItem(STORAGE_KEYS.USER_ID);
-
-  if (savedPassword) {
-    headers['x-access-password'] = savedPassword;
-  }
-  if (savedUserId) {
-    headers['x-user-id'] = savedUserId;
-  }
-
-  return fetch(url, {
+  const response = await fetch(url, {
     ...options,
-    headers
+    mode: 'same-origin',
+    headers: { ...options.headers, 'X-Web-Session': state.webSession }
   });
+  if (response.status === 401) state.emit('session:invalid');
+  return response;
+}
+
+export async function logout(webSession = state.webSession) {
+  const response = await fetch('/api/auth/logout', {
+    method: 'POST',
+    headers: { 'X-Web-Session': webSession }
+  });
+  if (!response.ok) throw new Error('退出登录失败，请刷新后重试');
 }
 
 // 检查服务端认证配置与模式
@@ -32,27 +31,31 @@ export async function fetchAuthStatus() {
   if (!response.ok) {
     throw new Error('获取认证状态失败');
   }
-  return response.json();
+  const status = await response.json();
+  status.webSession = response.headers.get('X-Web-Session');
+  return status;
 }
 
 // 登录验证（多用户模式需同时提供用户名）
-export async function login(userId, password) {
-  const body = { password };
+export async function login(userId, password, duration) {
+  const body = { password, duration };
   if (userId) {
     body.userId = userId;
   }
 
   const response = await fetch('/api/auth', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Web-Session': 'login' },
     body: JSON.stringify(body)
   });
   const data = await response.json();
   if (!response.ok) {
     const error = new Error(data.error || '登录失败');
-    error.status = response.status;
+    if (response.status === 409) error.conflictingSession = response.headers.get('X-Web-Session');
     throw error;
   }
+  data.webSession = response.headers.get('X-Web-Session');
+  if (!data.noPassword && !data.webSession) throw new Error('服务器未建立会话，请刷新后重试');
   return data;
 }
 
@@ -68,9 +71,6 @@ export async function fetchMessages({ before, beforeId, limit, keyword, category
   if (source && source !== 'all') params.set('source', source);
   if (collectionId) params.set('collectionId', collectionId);
   if (category && category !== 'all') params.set('category', category);
-  if (state.currentMode === 'multi' && state.userId) {
-    params.set('userId', state.userId);
-  }
 
   const response = await authFetch(`/api/messages?${params.toString()}`);
   if (!response.ok) {
@@ -87,9 +87,6 @@ export async function fetchFavorites({ keyword, category, source, collectionId, 
   if (source && source !== 'all') params.set('source', source);
   if (collectionId) params.set('collectionId', collectionId);
   if (category && category !== 'all') params.set('category', category);
-  if (state.currentMode === 'multi' && state.userId) {
-    params.set('userId', state.userId);
-  }
 
   const response = await authFetch(`/api/favorites?${params.toString()}`);
   if (!response.ok) {
@@ -101,9 +98,6 @@ export async function fetchFavorites({ keyword, category, source, collectionId, 
 // 发送纯文本消息
 export async function sendTextMessage({ content, remark, groupId }) {
   const body = { type: 'text', content, remark, groupId };
-  if (state.currentMode === 'multi' && state.userId) {
-    body.userId = state.userId;
-  }
 
   const response = await authFetch('/api/messages', {
     method: 'POST',
@@ -129,14 +123,7 @@ export function uploadMediaWithProgress({ formData, onProgress, onAbortRef }) {
     xhr.open('POST', '/api/messages/upload');
     xhr.setRequestHeader('x-client-id', getClientId());
 
-    const savedPassword = localStorage.getItem(STORAGE_KEYS.PASSWORD);
-    const savedUserId = localStorage.getItem(STORAGE_KEYS.USER_ID);
-    if (savedPassword) {
-      xhr.setRequestHeader('x-access-password', savedPassword);
-    }
-    if (savedUserId) {
-      xhr.setRequestHeader('x-user-id', savedUserId);
-    }
+    xhr.setRequestHeader('X-Web-Session', state.webSession);
 
     if (xhr.upload && onProgress) {
       xhr.upload.onprogress = (e) => {
@@ -148,6 +135,7 @@ export function uploadMediaWithProgress({ formData, onProgress, onAbortRef }) {
     }
 
     xhr.onload = () => {
+      if (xhr.status === 401) state.emit('session:invalid');
       let data;
       try {
         data = JSON.parse(xhr.responseText);
@@ -171,12 +159,7 @@ export function uploadMediaWithProgress({ formData, onProgress, onAbortRef }) {
 
 // 获取原图流式二进制 (返回 Blob)
 export async function fetchOriginalImageBlob(id, signal) {
-  const params = new URLSearchParams();
-  if (state.currentMode === 'multi' && state.userId) {
-    params.set('userId', state.userId);
-  }
-
-  const response = await authFetch(`/api/messages/${id}/image-original?${params.toString()}`, {
+  const response = await authFetch(`/api/messages/${id}/image-original`, {
     method: 'GET',
     signal
   });
@@ -190,7 +173,7 @@ export async function fetchOriginalImageBlob(id, signal) {
   return blob;
 }
 
-// 获取上传资源（缩略图等）流式二进制，必须带凭证头：<img> 原生加载无法携带 x-access-password
+// 获取上传资源（缩略图等）流式二进制
 export async function fetchUploadBlob(url, signal) {
   const response = await authFetch(url, { method: 'GET', signal });
   if (!response.ok) {
@@ -205,13 +188,8 @@ export async function fetchUploadBlob(url, signal) {
 
 // 切换收藏状态
 export async function toggleFavorite(id, isFavorite = true) {
-  const params = new URLSearchParams();
-  if (state.currentMode === 'multi' && state.userId) {
-    params.set('userId', state.userId);
-  }
-
   const method = isFavorite ? 'POST' : 'DELETE';
-  const response = await authFetch(`/api/messages/${id}/favorite?${params.toString()}`, {
+  const response = await authFetch(`/api/messages/${id}/favorite`, {
     method
   });
   const data = await response.json();
@@ -224,9 +202,6 @@ export async function toggleFavorite(id, isFavorite = true) {
 // 更新消息备注
 export async function updateRemark(id, remark) {
   const body = { remark };
-  if (state.currentMode === 'multi' && state.userId) {
-    body.userId = state.userId;
-  }
 
   const response = await authFetch(`/api/messages/${id}/remark`, {
     method: 'PATCH',
@@ -242,12 +217,7 @@ export async function updateRemark(id, remark) {
 
 // 删除消息
 export async function deleteMessage(id) {
-  const params = new URLSearchParams();
-  if (state.currentMode === 'multi' && state.userId) {
-    params.set('userId', state.userId);
-  }
-
-  const response = await authFetch(`/api/messages/${id}?${params.toString()}`, {
+  const response = await authFetch(`/api/messages/${id}`, {
     method: 'DELETE'
   });
   const data = await response.json();
@@ -260,9 +230,6 @@ export async function deleteMessage(id) {
 // 清空未收藏消息
 export async function clearAllMessages(groupId) {
   const body = { groupId };
-  if (state.currentMode === 'multi' && state.userId) {
-    body.userId = state.userId;
-  }
 
   const response = await authFetch('/api/messages/clear', {
     method: 'POST',

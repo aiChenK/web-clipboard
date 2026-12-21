@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const { Server } = require('socket.io');
 const { setupRoutes } = require('./routes');
 const { setupSocket, socketHelper } = require('./socket');
+const { socketOrigins, setupTransport } = require('./connection');
 
 // 创建 Express 应用
 function createApp() {
@@ -22,7 +23,8 @@ function createApp() {
   // 创建 Socket.io 服务器
   const io = new Server(server, {
     cors: {
-      origin: '*',
+      origin: socketOrigins,
+      credentials: true,
       methods: ['GET', 'POST']
     }
   });
@@ -34,6 +36,7 @@ function createApp() {
   setupRoutes(app);
 
   // 设置 Socket.io 处理
+  setupTransport(io, app);
   setupSocket(io);
 
   return { app, server, io };

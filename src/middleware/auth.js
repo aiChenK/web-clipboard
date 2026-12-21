@@ -1,54 +1,69 @@
 const { ACCESS_PASSWORD } = require('../config');
-const { isMultiUserMode, authenticate } = require('../users');
+const { isMultiUserMode, authenticate, normalizeUserId } = require('../users');
 const { timingSafeCompare } = require('../utils');
+const { readSession } = require('../sessions');
+const { isSameOrigin } = require('../connection');
 
-// 从各类通道读取凭证：header 优先，其次请求体，最后查询参数
-function readCredential(req) {
-  const headers = req.headers || {};
+function requireAuth(req, res, next) {
+  const write = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  const session = readSession(req);
+  if (write && (session || req.headers.origin !== undefined) && !isSameOrigin(req)) {
+    return res.status(403).json({ error: '请求来源不允许' });
+  }
+
+  const token = req.get('x-web-session');
+  if (write && session && !token) {
+    return res.status(403).json({ error: '缺少同源会话凭证' });
+  }
+
+  const header = { userId: req.get('x-user-id'), password: req.get('x-access-password') };
   const body = req.body || {};
-  const query = req.query || {};
+  const query = req.query;
+  // 创建链接时 body.password 是访客口令。旧脚本仍可用同一来源的完整账号凭据。
+  const link = /^\/api\/(share|collections)$/i.test(req.baseUrl) && req.method === 'POST';
+  const sources = link && (session || header.password || query.password)
+    ? [header, query] : [header, body, query];
+  const credentials = sources.find((source) => source.password !== undefined);
+  const result = resolveIdentity(session, token, credentials);
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
 
-  return {
-    password: headers['x-access-password'] || body.password || query.password || '',
-    userId: headers['x-user-id'] || body.userId || query.userId || ''
-  };
+  if ([header, body, query].some(({ userId }) => userId !== undefined && !matchesUser(userId, result.userId))) {
+    return res.status(403).json({ error: '请求身份不一致' });
+  }
+  req.userId = result.userId;
+  next();
 }
 
-// 统一的安全性认证中间件
-// 多用户模式：用户名 + 密码双要素，服务端按用户名定位并绑定 req.userId（不信任客户端传入的 userId）
-// 单用户模式：沿用仅密码（可选）认证，req.userId 恒为 null
-function requireAuth(req, res, next) {
-  const { password, userId } = readCredential(req);
+function matchesUser(value, userId) {
+  return typeof value === 'string' && normalizeUserId(value) === (userId || '');
+}
 
-  if (isMultiUserMode()) {
-    if (!userId) {
-      return res.status(401).json({ error: '未授权访问：缺少用户名' });
+function resolveIdentity(session, token, credentials) {
+  const multi = isMultiUserMode();
+  const expectedToken = !multi && !ACCESS_PASSWORD ? 'public' : session?.token;
+  if (token !== undefined && token !== expectedToken) {
+    return { ok: false, status: 401, error: '会话已失效' };
+  }
+  if (session && !credentials) return { ok: true, userId: session.userId };
+
+  const { password, userId } = credentials || {};
+  if (multi) {
+    if (typeof password !== 'string' || !password) {
+      return { ok: false, status: 401, error: '用户名或密码错误' };
     }
-
-    if (!password) {
-      return res.status(401).json({ error: '未授权访问：缺少凭证' });
-    }
-
     const result = authenticate(userId, password);
     if (!result.ok) {
-      const status = result.code === 'disabled' ? 403 : 401;
-      return res.status(status).json({ error: result.error });
+      return { ok: false, status: result.code === 'disabled' ? 403 : 401, error: result.error };
     }
-
-    req.userId = result.user.id;
-    return next();
-  }
-
-  if (ACCESS_PASSWORD) {
-    if (!timingSafeCompare(password, ACCESS_PASSWORD)) {
-      return res.status(401).json({ error: '未授权访问：密码错误' });
+    if (session && session.userId !== result.user.id) {
+      return { ok: false, status: 403, error: '请求身份不一致' };
     }
+    return { ok: true, userId: result.user.id };
   }
-
-  req.userId = null;
-  return next();
+  if (ACCESS_PASSWORD && !timingSafeCompare(password, ACCESS_PASSWORD)) {
+    return { ok: false, status: 401, error: '未授权访问：密码错误' };
+  }
+  return { ok: true, userId: null };
 }
 
-module.exports = {
-  requireAuth
-};
+module.exports = { requireAuth, resolveIdentity, matchesUser };

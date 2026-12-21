@@ -1,13 +1,13 @@
-const { ACCESS_PASSWORD } = require('./config');
 const { getSettings, getShareConfig, getCollectionConfig } = require('./settings');
-const { isMultiUserMode, authenticate } = require('./users');
+const { readSession, revokeSessions } = require('./sessions');
+const { resolveIdentity, matchesUser } = require('./middleware/auth');
 const { getMessagesPage } = require('./storage');
 const { toPublicMessage } = require('./message');
-const { timingSafeCompare } = require('./utils');
 
-// 握手失败限流：同来源 1 分钟内最多 10 次失败（与 HTTP 侧 authLimiter 对齐）
+// 握手失败限流：同来源 1 分钟内最多 10 次失败，与 HTTP 独立计数
 const HANDSHAKE_FAIL_LIMIT = 10;
 const HANDSHAKE_FAIL_WINDOW_MS = 60 * 1000;
+const MAX_HANDSHAKE_SOURCES = 4096;
 const handshakeFailures = new Map();
 
 function getHandshakeKey(socket) {
@@ -21,7 +21,7 @@ function getHandshakeKey(socket) {
 function isHandshakeBlocked(key) {
   const entry = handshakeFailures.get(key);
   if (!entry) return false;
-  if (Date.now() - entry.windowStart > HANDSHAKE_FAIL_WINDOW_MS) {
+  if (Date.now() - entry.windowStart >= HANDSHAKE_FAIL_WINDOW_MS) {
     handshakeFailures.delete(key);
     return false;
   }
@@ -31,7 +31,11 @@ function isHandshakeBlocked(key) {
 function recordHandshakeFailure(key) {
   const now = Date.now();
   const entry = handshakeFailures.get(key);
-  if (!entry || now - entry.windowStart > HANDSHAKE_FAIL_WINDOW_MS) {
+  if (!entry || now - entry.windowStart >= HANDSHAKE_FAIL_WINDOW_MS) {
+    if (entry) handshakeFailures.delete(key);
+    if (handshakeFailures.size >= MAX_HANDSHAKE_SOURCES) {
+      handshakeFailures.delete(handshakeFailures.keys().next().value);
+    }
     handshakeFailures.set(key, { windowStart: now, count: 1 });
     return;
   }
@@ -128,59 +132,47 @@ const socketHelper = {
     this.io.emit('share-config', config);
   },
 
-  // 踢下线指定用户的全部连接（禁用 / 删除 / 重置密码后调用）
+  // 尚未 join 的连接也必须断开。模式切换时清除所有身份。
   disconnectUser(userId) {
-    if (!this.io || !userId) return;
-    this.io.in(userId).disconnectSockets(true);
+    revokeSessions(userId);
+    if (!this.io) return;
+    for (const socket of this.io.sockets.sockets.values()) {
+      if (userId === undefined || socket.userId === userId) socket.disconnect(true);
+    }
   }
 };
 
-// 设置 Socket.io 处理
 function setupSocket(io) {
   socketHelper.setIo(io);
+  const cleanup = setInterval(() => {
+    for (const key of handshakeFailures.keys()) isHandshakeBlocked(key);
+  }, HANDSHAKE_FAIL_WINDOW_MS).unref();
+  io.httpServer.once('close', () => clearInterval(cleanup));
 
-  // 连接建立时的鉴权拦截器
   io.use((socket, next) => {
-    const { password, userId } = socket.handshake.auth || {};
     const sourceKey = getHandshakeKey(socket);
-
     if (isHandshakeBlocked(sourceKey)) {
       return next(new Error('Authentication error: too many attempts, please retry later'));
     }
 
-    if (isMultiUserMode()) {
-      if (!userId) {
-        recordHandshakeFailure(sourceKey);
-        return next(new Error('Authentication error: username required'));
-      }
-
-      if (!password) {
-        recordHandshakeFailure(sourceKey);
-        return next(new Error('Authentication error: password required'));
-      }
-
-      const result = authenticate(userId, password);
-      if (!result.ok) {
-        recordHandshakeFailure(sourceKey);
-        return next(new Error('Authentication error: invalid credentials'));
-      }
-
-      // 将认证通过的 userId 绑定至 socket 实例上
-      socket.userId = result.user.id;
-      handshakeFailures.delete(sourceKey);
-      return next();
+    const { userId, password, webSession } = socket.handshake.auth || {};
+    const session = readSession(socket.request);
+    const credentials = password === undefined ? null : { userId, password };
+    // 白名单内的其他来源也可能自动携带 Cookie，不能仅凭它订阅推送。
+    const missingToken = session && !credentials && !webSession;
+    const result = resolveIdentity(session, webSession, credentials);
+    if (missingToken || !result.ok || (userId !== undefined && !matchesUser(userId, result.userId))) {
+      recordHandshakeFailure(sourceKey);
+      return next(new Error('Authentication error: invalid credentials'));
     }
 
-    if (ACCESS_PASSWORD) {
-      if (!timingSafeCompare(password, ACCESS_PASSWORD)) {
-        recordHandshakeFailure(sourceKey);
-        return next(new Error('Authentication error: invalid password'));
-      }
+    socket.userId = result.userId;
+    if (session) {
+      session.sockets.add(socket);
+      socket.once('disconnect', () => session.sockets.delete(socket));
     }
-
-    socket.userId = null;
     handshakeFailures.delete(sourceKey);
-    return next();
+    next();
   });
 
   io.on('connection', (socket) => {

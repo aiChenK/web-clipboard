@@ -2,7 +2,7 @@ const express = require('express');
 const { BYTES_PER_MIB } = require('../config');
 const { getSettings } = require('../settings');
 const { getUser, isMultiUserMode } = require('../users');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, matchesUser } = require('../middleware/auth');
 const { getUserState, getMessagesPage, schedulePersist, filterMessages } = require('../storage');
 const { uploadFields, saveUpload, discardUpload, resolveUploadAbsolute, deleteMessageFiles } = require('../upload');
 const { readMessageFilters, toPublicMessage, validateTextContent } = require('../message');
@@ -92,6 +92,10 @@ router.post('/upload', requireAuth, (req, res, next) => {
   });
 }, async (req, res) => {
   const file = req.files?.file?.[0];
+  if (req.body?.userId !== undefined && !matchesUser(req.body.userId, req.userId)) {
+    await discardUpload(req.files);
+    return res.status(403).json({ error: '请求身份不一致' });
+  }
   const thumbnail = req.files?.thumbnail?.[0];
   const type = req.body?.type || 'file';
   if (!file || !['image', 'file'].includes(type)) {

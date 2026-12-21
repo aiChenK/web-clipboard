@@ -78,6 +78,8 @@ docker run -d \
   aichenk/web-clipboard:latest
 ```
 
+Docker uses `GET /api/health` on the configured `PORT` for health checks. No login is required.
+
 ### Docker Compose
 
 ```yaml
@@ -133,6 +135,7 @@ Open the system share menu in WeChat, your gallery, or a file manager and choose
 | Variable | Description | Default |
 |------|------|--------|
 | `PORT` | Service port | `3000` |
+| `SOCKET_ALLOWED_ORIGINS` | Socket.IO allows only same-origin pages by default. Separate additional origins, such as `https://app.example.com:8443`, with commas. | Empty |
 | `ACCESS_PASSWORD` | Single-user mode access password (leave empty for password-free mode) | Empty (No password) |
 | `ACCESS_PASSWORDS` | Multi-user seed (Format: `userId:password,...`), imported **only once** when `data/users.json` does not exist | Empty |
 | `ADMIN_PASSWORD` | Admin console password; when unset, `/admin` and `/api/admin/*` return 404 (v1.8.0+) | Empty (console disabled) |
@@ -234,7 +237,7 @@ Without migration, single-user data stays on disk but is never read.
 
 ## Usage Instructions
 
-1. **Access / Login**: Open the page (instant entry in password-free mode; single-user mode asks for a password, multi-user mode asks for username + password; session expiration duration is configurable).
+1. **Access / Login** — Password-free sites open directly. Enter the access password in single-user mode or your username and password in multi-user mode. You can choose the session duration (30 days by default). Refreshing the page does not extend it. Sign in again after a server restart or container replacement.
 2. **Send Text**: Type in the input box, press Enter or click "Send"; supports markdown code and link highlighting.
 3. **Copy and paste** — Click “Copy” or “Copy Link” below a message. On phones, the copy and file download buttons appear at the bottom right of each message. To paste text, click the clipboard icon or press `Ctrl/Cmd + V` anywhere on the page.
 4. **Send images and files** — Paste a screenshot or click the image icon to choose pictures. Use the paperclip to upload images, audio, video, or other files. On phones, the toolbar sits above the text box.

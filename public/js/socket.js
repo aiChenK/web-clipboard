@@ -2,7 +2,6 @@
  * WebSocket 实时通信模块 (基于 Socket.IO 封装)
  */
 
-import { STORAGE_KEYS } from './config.js';
 import { state } from './state.js';
 
 let socketInstance = null;
@@ -11,12 +10,7 @@ export function getSocket() {
   if (!socketInstance && typeof io !== 'undefined') {
     socketInstance = io({
       autoConnect: false,
-      auth: (cb) => {
-        cb({
-          password: localStorage.getItem(STORAGE_KEYS.PASSWORD) || '',
-          userId: localStorage.getItem(STORAGE_KEYS.USER_ID) || ''
-        });
-      }
+      auth: (cb) => cb({ webSession: state.webSession })
     });
   }
   return socketInstance;
@@ -44,29 +38,33 @@ export function initSocketConnection(callbacks = {}) {
   } = callbacks;
 
   socket.on('connect', () => {
-    if (onStatusChange) onStatusChange('connected', '已连接');
     if (!state.isAuthenticated) return;
 
     if (state.currentMode === 'multi' && state.userId) {
       socket.emit('join', state.userId);
     }
-
-    state.emit('socket:reconnect');
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
+    if (reason === 'io server disconnect') onAuthError();
     if (onStatusChange) onStatusChange('disconnected', '已断开');
   });
 
   socket.on('connect_error', (err) => {
     console.error('Socket 连接失败:', err.message);
-    if (err && err.message && err.message.includes('Authentication error')) {
+    if (err.message.includes('too many attempts')) {
+      setTimeout(() => {
+        if (state.isAuthenticated && !socket.connected) socket.connect();
+      }, 60000);
+    } else if (err.message.includes('Authentication error')) {
       if (onAuthError) onAuthError();
     }
   });
 
   socket.on('sync', (data) => {
     if (!state.isAuthenticated) return;
+    if (onStatusChange) onStatusChange('connected', '已连接');
+    state.emit('socket:reconnect');
     if (onSync) onSync(data);
   });
 
@@ -126,12 +124,7 @@ export function initSocketConnection(callbacks = {}) {
 
 export function connectSocket() {
   const socket = getSocket();
-  if (socket) {
-    socket.connect();
-    if (state.currentMode === 'multi' && state.userId) {
-      socket.emit('join', state.userId);
-    }
-  }
+  if (socket) socket.connect();
 }
 
 export function disconnectSocket() {

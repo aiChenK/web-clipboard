@@ -2,7 +2,7 @@
  * 管理端 API
  *
  * - 未配置 ADMIN_PASSWORD 时整个管理端（页面与接口）按不存在处理，一律 404
- * - 鉴权：请求头 x-admin-password（也兼容请求体/查询参数），与主应用保持同一套无会话风格
+ * - 鉴权：请求头 x-admin-password（也兼容请求体/查询参数），独立于网页会话
  * - 用户表为唯一真相源，增删改即时生效，无需重启
  */
 
@@ -234,6 +234,8 @@ router.post('/users', serialized(async (req, res) => {
   const result = await createUser({ id, password, displayName });
   if (!result.ok) return sendResultError(res, result);
 
+  if (previousMode !== getCurrentMode()) socketHelper.disconnectUser();
+
   let migrated = false;
   if (migrateLegacy && (await legacyDataExists())) {
     try {
@@ -273,13 +275,13 @@ router.patch('/users/:id', serialized(async (req, res) => {
   const result = await updateUser(userId, patch);
   if (!result.ok) return sendResultError(res, result);
 
-  if (!result.user.enabled) {
-    await closeCollections('account', (record) => record.userId === userId);
-  }
-
   // 改密或禁用后立刻断开会话，强制客户端用新凭证重新登录
   if (patch.password !== undefined || patch.enabled === false) {
     socketHelper.disconnectUser(userId);
+  }
+
+  if (!result.user.enabled) {
+    await closeCollections('account', (record) => record.userId === userId);
   }
 
   return res.json({ user: result.user });
@@ -301,7 +303,7 @@ router.delete('/users/:id', serialized(async (req, res) => {
   const result = await deleteUser(userId, { allowLastUser });
   if (!result.ok) return sendResultError(res, result);
 
-  socketHelper.disconnectUser(userId);
+  socketHelper.disconnectUser(isMultiUserMode() ? userId : undefined);
   if (isMultiUserMode()) await deleteCollections(userId);
   dropUserState(userId);
   dirSizeCache.delete(userId);

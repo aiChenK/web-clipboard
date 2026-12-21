@@ -93,9 +93,6 @@ export async function copyTextToClipboard(text, onToast) {
 }
 
 // 统一把图片来源解析为 PNG Blob
-// 关键点：/uploads/* 在设置访问密码（单用户）或多用户模式下需要鉴权头，
-// 而 <img src="/uploads/..."> 无法携带 x-access-password / x-user-id，
-// 直接按 URL 转码必然 401 失败，因此必须走 authFetch（或复用本地 IndexedDB 缓存）。
 async function resolveImageToPngBlob(src, options = {}) {
   const { messageId = null, timeout = ORIGINAL_FETCH_TIMEOUT } = options;
 

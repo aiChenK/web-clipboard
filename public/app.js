@@ -20,6 +20,7 @@ import {
   authFetch,
   fetchAuthStatus,
   login as apiLogin,
+  logout as apiLogout,
   fetchMessages,
   fetchFavorites,
   sendTextMessage,
@@ -118,10 +119,8 @@ const uploadProgressFill = document.getElementById('upload-progress-fill');
 const uploadProgressText = document.getElementById('upload-progress-text');
 const uploadProgressPercent = document.getElementById('upload-progress-percent');
 const uploadProgressCancel = document.getElementById('upload-progress-cancel');
-const limitDurationChk = document.getElementById('limit-duration-chk');
 const loginDurationSelect = document.getElementById('login-duration-select');
 
-let expireCheckInterval = null;
 let toastTimeout = null;
 let uploadNotice = null;
 let uploadRefreshTimer;
@@ -1110,9 +1109,6 @@ async function processUploadQueue() {
     if (item.remark) {
       formData.append('remark', item.remark);
     }
-    if (state.currentMode === 'multi' && state.userId) {
-      formData.append('userId', state.userId);
-    }
 
     const res = await uploadMediaWithProgress({
       formData,
@@ -1623,13 +1619,6 @@ if (clearAllBtn) {
   });
 }
 
-// ========== 退出登录 ==========
-function clearStoredCredentials() {
-  localStorage.removeItem(STORAGE_KEYS.PASSWORD);
-  localStorage.removeItem(STORAGE_KEYS.USER_ID);
-  localStorage.removeItem(STORAGE_KEYS.LOGIN_TIMESTAMP);
-}
-
 // 结束首屏引导态：认证结果已知，交给登录区或主界面自行渲染
 function endBootState() {
   document.documentElement.removeAttribute('data-boot');
@@ -1646,9 +1635,6 @@ function showAuthForm() {
 
   if (usernameInput) {
     usernameInput.classList.toggle('hidden', !isMulti);
-    if (isMulti) {
-      usernameInput.value = localStorage.getItem(STORAGE_KEYS.USER_ID) || '';
-    }
   }
 
   if (authError) authError.classList.add('hidden');
@@ -1660,79 +1646,43 @@ function showAuthForm() {
   if (focusEl) focusEl.focus();
 }
 
-function logout(showMessage = true) {
-  if (confirmModal.open) confirmModal.close();
-  pluginManager.close();
-  exitSelection(false);
-  const prevUserId = state.userId;
-  revokeBlobUrls(messagesList);
-  if (favoritesList) revokeBlobUrls(favoritesList);
-
-  if (window.ImageCache) {
-    window.ImageCache.clearUserThumbnails(prevUserId);
-    updateCacheButtonDisplay();
-  }
-
-  disconnectSocket();
-  clearStoredCredentials();
-
-  if (expireCheckInterval) {
-    clearInterval(expireCheckInterval);
-    expireCheckInterval = null;
-  }
-
-  if (state.isSearchActive) {
-    clearSearch(false);
-  }
-  collectionModal.close();
-  shareListModal.close();
-  uploadNotice = null;
-  clearTimeout(uploadRefreshTimer);
-
+// 重新读取运行模式，同时丢弃旧身份的列表、弹窗和上传队列。
+async function endSession() {
+  if (!state.isAuthenticated) return;
   state.isAuthenticated = false;
-  state.messages = [];
-  state.hasMoreMessages = false;
-  state.messagePageCursor = null;
-  state.favorites = [];
-  state.groups = [];
-  state.currentGroup = 'all';
-  groupControls.close();
-  groupControls.render();
-  countedGroupId = null;
-  state.totalMessages = 0;
-  state.totalFavorites = 0;
-  state.counts = { messages: 0, favorites: 0, groups: {} };
-  updateTabCounts();
-  state.userId = null;
-  state.displayName = '';
-
-  closeActionMenu();
-  currentUserEl.textContent = '';
-  document.getElementById('settings-user').textContent = '';
-  showAuthForm();
-
-  if (showMessage) showToast('已退出登录');
+  state.webSession = null;
+  disconnectSocket();
+  state.uploadQueue = [];
+  state.currentXhr?.abort();
+  document.body.hidden = true;
+  await window.ImageCache?.clearUserThumbnails(state.userId);
+  window.location.reload();
 }
 
-if (logoutBtn) logoutBtn.addEventListener('click', () => logout(true));
+state.on('session:invalid', endSession);
 
-// ========== 会话有效期检测 ==========
-function checkLoginExpiration() {
-  const isLimited = localStorage.getItem(STORAGE_KEYS.DURATION_LIMIT) === 'true';
-  const loginTimestamp = parseInt(localStorage.getItem(STORAGE_KEYS.LOGIN_TIMESTAMP), 10);
-  const sessionMinutes = parseInt(localStorage.getItem(STORAGE_KEYS.SESSION_MINUTES) || '60', 10);
-
-  if (isLimited && loginTimestamp && sessionMinutes) {
-    const elapsedMinutes = (Date.now() - loginTimestamp) / (60 * 1000);
-    if (elapsedMinutes >= sessionMinutes) {
-      showToast('登录会话已过期，请重新登录');
-      logout(false);
-    }
+logoutBtn.addEventListener('click', async () => {
+  logoutBtn.disabled = true;
+  disconnectSocket();
+  try {
+    await apiLogout();
+  } catch (error) {
+    logoutBtn.disabled = false;
+    showToast(error.message);
+    connectSocket();
+    return;
   }
-}
+  endSession();
+});
 
 // ========== 应用登录与初始化流 ==========
-function enterApp() {
+function enterApp(identity) {
+  state.currentMode = identity.mode;
+  state.userId = identity.userId || null;
+  state.displayName = identity.displayName || '';
+  state.webSession = identity.webSession || 'public';
+  state.requirePassword = state.webSession !== 'public';
+  logoutBtn.classList.toggle('hidden', !state.requirePassword);
   for (const input of [hideFavorites, hideGrouped]) {
     input.checked = localStorage.getItem(filterStorageKey(input)) === 'true';
   }
@@ -1751,12 +1701,10 @@ function enterApp() {
   shareModal.refreshConfig();
   groupControls.load().then(() => refreshGroupView());
   updateCacheButtonDisplay();
-
-  if (expireCheckInterval) clearInterval(expireCheckInterval);
-  expireCheckInterval = setInterval(checkLoginExpiration, 30000);
 }
 
 async function handleLogin() {
+  if (authBtn.disabled) return;
   const password = passwordInput ? passwordInput.value : '';
   const isMulti = state.currentMode === 'multi';
   const username = isMulti && usernameInput ? usernameInput.value.trim().toLowerCase() : '';
@@ -1772,27 +1720,30 @@ async function handleLogin() {
     return;
   }
 
+  authBtn.disabled = true;
   try {
-    const res = await apiLogin(username, password);
-    if (res.success) {
-      state.currentMode = res.mode || 'single';
-      state.userId = res.userId || null;
-      state.displayName = res.displayName || '';
-
-      if (!res.noPassword) {
-        localStorage.setItem(STORAGE_KEYS.PASSWORD, password);
-        if (res.userId) {
-          localStorage.setItem(STORAGE_KEYS.USER_ID, res.userId);
-        }
-        localStorage.setItem(STORAGE_KEYS.LOGIN_TIMESTAMP, Date.now().toString());
-      }
-      enterApp();
-    }
+    const res = await apiLogin(username, password, loginDurationSelect.value);
+    passwordInput.value = '';
+    enterApp(res);
   } catch (err) {
+    if (err.conflictingSession) {
+      passwordInput.value = '';
+      showConfirmModal('此浏览器已登录其他账号。要退出该账号吗？', async () => {
+        try {
+          await apiLogout(err.conflictingSession);
+          authError.classList.add('hidden');
+          passwordInput.focus();
+        } catch (error) {
+          authError.textContent = error.message;
+        }
+      }, { hint: '共用该会话的标签页也会退出。退出后请重新输入密码登录。' });
+    }
     if (authError) {
       authError.textContent = err.message || '用户名或密码错误';
       authError.classList.remove('hidden');
     }
+  } finally {
+    authBtn.disabled = false;
   }
 }
 
@@ -1864,10 +1815,7 @@ initSocketConnection({
     if (collectionModal.list.offsetHeight) collectionModal.loadList();
   },
   onShareConfig: (config) => shareModal.applyConfig(config),
-  onAuthError: () => {
-    showToast('身份验证失效，请重新登录');
-    logout(false);
-  }
+  onAuthError: endSession
 });
 
 // 重连时自动刷新
@@ -1933,38 +1881,9 @@ async function initApp() {
     state.currentMode = authStatus.mode || 'single';
     state.requirePassword = Boolean(authStatus.requirePassword);
 
-    const savedPassword = localStorage.getItem(STORAGE_KEYS.PASSWORD);
-    const savedUserId = localStorage.getItem(STORAGE_KEYS.USER_ID);
-    const isMulti = state.currentMode === 'multi';
-    // 多用户模式必须同时具备用户名与密码，缺一即视为残留凭证
-    const hasCompleteCredential = Boolean(savedPassword) && (!isMulti || Boolean(savedUserId));
-
-    if (!state.requirePassword) {
-      if (logoutBtn) logoutBtn.classList.add('hidden');
-      enterApp();
-    } else if (hasCompleteCredential) {
-      // 进入前静默校验一次，避免带着失效凭证进主界面后每个请求都 401
-      try {
-        const verified = await apiLogin(isMulti ? savedUserId : '', savedPassword);
-        state.currentMode = verified.mode || state.currentMode;
-        state.userId = verified.userId || null;
-        state.displayName = verified.displayName || '';
-        enterApp();
-      } catch (verifyError) {
-        if (verifyError.status === 429) {
-          // 限流只说明请求太频繁，不代表凭证失效，按本地凭证进入即可，
-          // 否则用户一分钟内刷新几次就会被踢回登录页并清掉凭证。
-          console.warn('静默校验被限流，按本地凭证直接进入');
-          state.userId = isMulti ? savedUserId : null;
-          enterApp();
-        } else {
-          console.warn('本地凭证已失效，返回登录页:', verifyError.message);
-          clearStoredCredentials();
-          showAuthForm();
-        }
-      }
+    if (!state.requirePassword || authStatus.webSession) {
+      enterApp(authStatus);
     } else {
-      if (savedPassword || savedUserId) clearStoredCredentials();
       showAuthForm();
     }
   } catch (err) {

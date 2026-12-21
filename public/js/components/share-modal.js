@@ -3,7 +3,6 @@
  */
 
 import { createShare, authFetch, fetchShareConfig } from '../api.js';
-import { state } from '../state.js';
 
 const SHARE_EXPIRY_PRESETS = [1, 6, 24, 72, 168];
 
@@ -132,9 +131,6 @@ export class ShareModal {
         messageId: this.currentMessage.id,
         expiresHours: expiresHours ? Number(expiresHours) : undefined
       };
-      if (state.currentMode === 'multi' && state.userId) {
-        payload.userId = state.userId;
-      }
       if (password) {
         payload.password = password;
       }
@@ -250,12 +246,7 @@ export class ShareListModal {
     this.container.innerHTML = '<div class="share-list-loading">加载中...</div>';
 
     try {
-      const params = new URLSearchParams();
-      if (state.currentMode === 'multi' && state.userId) {
-        params.set('userId', state.userId);
-      }
-
-      const res = await authFetch(`/api/share/list?${params.toString()}`);
+      const res = await authFetch('/api/share/list');
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '获取分享列表失败');
 
@@ -311,12 +302,7 @@ export class ShareListModal {
       btn.disabled = true;
       btn.textContent = '取消中...';
 
-      const params = new URLSearchParams();
-      if (state.currentMode === 'multi' && state.userId) {
-        params.set('userId', state.userId);
-      }
-
-      const res = await authFetch(`/api/share/${encodeURIComponent(shareId)}?${params.toString()}`, {
+      const res = await authFetch(`/api/share/${encodeURIComponent(shareId)}`, {
         method: 'DELETE'
       });
       const data = await res.json();

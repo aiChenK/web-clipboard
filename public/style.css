@@ -710,24 +710,6 @@ html[data-boot="pending"] #chat-section {
   text-align: left;
 }
 
-.checkbox-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-
-.checkbox-label input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  flex-shrink: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
 .login-duration-select {
   width: 112px;
   height: 34px;
@@ -749,14 +731,6 @@ html[data-boot="pending"] #chat-section {
   background-position: right 8px center;
   background-size: 13px;
   transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
-}
-
-.login-duration-select:disabled {
-  background-color: var(--paper);
-  color: var(--faint);
-  border-color: var(--line);
-  cursor: not-allowed;
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9b8c0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
 }
 
 .login-duration-select:focus {
