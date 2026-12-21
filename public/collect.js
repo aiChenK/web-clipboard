@@ -1,4 +1,4 @@
-import { createThumbnailBlob } from '/app-shell/1.12.1/js/media/image-process.js';
+import { createThumbnailBlob } from '/app-shell/1.13.0/js/media/image-process.js';
 
 const byId = (id) => document.getElementById(id);
 const endpoint = `/api/collect/${encodeURIComponent(location.pathname.split('/')[2] || '')}`;

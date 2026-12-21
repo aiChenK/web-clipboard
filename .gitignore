@@ -8,3 +8,4 @@ data/
 # 本地开发文件
 build.sh
 AGENTS.md
+build-install-android.sh

@@ -6,11 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Web Clipboard - 跨设备剪贴板</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/app-shell/1.12.1/style.css">
+  <link rel="stylesheet" href="/app-shell/1.13.0/style.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#f3f2ee">
   <!-- 主题引导：必须在样式之后、绘制之前同步执行，否则深色用户会看到首屏闪白 -->
-  <script src="theme.js?v=1.12.1"></script>
+  <script src="theme.js?v=1.13.0"></script>
   <!-- 首屏引导：已有本地凭证时，认证状态需要一次网络确认才可知。
        在确认前先挂 data-boot="pending" 交出引导态，避免已登录用户
        先看到登录表单再被切走（无凭证时不挂，登录表单立即渲染） -->
@@ -69,7 +69,7 @@
           <button id="clear-cache-btn" type="button" title="查看并清理本地图片缓存">清理缓存</button>
           <button id="clear-all" class="danger" type="button" title="清空未收藏的消息">清空未收藏</button>
           <button id="logout-btn" type="button">退出登录</button>
-          <div class="settings-version">Web Clipboard <span id="version">v1.12.1</span></div>
+          <div class="settings-version">Web Clipboard <span id="version">v1.13.0</span></div>
         </div>
       </div>
     </header>
@@ -506,9 +506,9 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/app-shell/1.12.1/utils.js"></script>
-  <script src="cache.js?v=1.12.1"></script>
-  <script type="module" src="/app-shell/1.12.1/app.js"></script>
+  <script src="/app-shell/1.13.0/utils.js"></script>
+  <script src="cache.js?v=1.13.0"></script>
+  <script type="module" src="/app-shell/1.13.0/app.js"></script>
 </body>
 
 </html>

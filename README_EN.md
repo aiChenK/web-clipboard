@@ -4,6 +4,8 @@ English | [简体中文](./README.md)
 
 A cross-device clipboard synchronization tool supporting real-time synchronization of text, images, and files.
 
+Use the [native Android app](./android/README.md) to send and receive text, photos, and files. Search messages, edit notes, organize items in groups or in bulk, and manage sharing and file collection links. You can also share directly to Web Clipboard from WeChat, your gallery, a file manager, or a browser.
+
 ## Features
 
 - **Multi-Device Real-Time Sync**
@@ -111,6 +113,20 @@ npm install
 # Start the service
 npm start
 ```
+
+### Connect the Android app
+
+On Android 9 or later, the app connects to the same server as the web client. No additional service is required.
+
+1. **Install the app.** Follow the [local build instructions](./android/README.md#本地构建) (in Chinese) to build and install the debug app. Alternatively, download the `web-clipboard-debug` artifact from a **Build Android APK** debug run in GitHub Actions. Extract the archive and install the APK.
+2. **Check the server.** Enter the web address your phone can reach and tap **检测服务器** (Check server). A domain without a scheme defaults to HTTPS. The app does not follow HTTP redirects, so enter the final URL if you use a reverse proxy.
+3. **Sign in and save.** Public sites load groups automatically. For a password-protected site, enter the access password. In multi-user mode, enter your username and password. Tap **测试连接并获取分组** (Test connection and load groups), choose a default group for shares from other apps, and save.
+
+On the home screen, tap the photo or file icon next to the text field to pick and upload an attachment. The tabs show message counts. Tap **+** at the end of the tab bar to create a group.
+
+Tap the group label next to the timestamp to move a message. Tap the pencil to edit a note or the chain icon to create a share link. Long-press an image, file, note, or empty space on a message card to select multiple messages.
+
+Open the system share menu in WeChat, your gallery, or a file manager and choose **Web Clipboard**. Switching groups on the home screen leaves the default sharing group unchanged. If that group is deleted, choose a new one in settings and save.
 
 ## Environment Variables
 
@@ -264,9 +280,10 @@ Ended links stay in the list for seven days. Removing a record keeps the message
 
 ## Tech Stack
 
-- Backend: Node.js + Express + Socket.io
-- Frontend: Native HTML/CSS/JavaScript
-- Real-time Communication: WebSocket
+- Server: Node.js + Express 5
+- Web: HTML, CSS, and vanilla JavaScript (ES modules)
+- Android: Kotlin + Jetpack Compose
+- Real-time sync: Socket.IO
 
 ## License
 

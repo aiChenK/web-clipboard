@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Web Clipboard</string>
+
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F2EE</item>
+        <item name="android:colorAccent">#4F46E5</item>
+    </style>
+
+    <style name="AppTheme.Share">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+    </style>
+</resources>
