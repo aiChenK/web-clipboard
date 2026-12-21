@@ -1,4 +1,4 @@
-name: Build and Push Docker Image
+name: Publish Docker Image and GitHub Release
 
 on:
   push:
@@ -19,7 +19,100 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  prepare_release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      android_version: ${{ steps.verify.outputs.version }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate and extract release notes
+        working-directory: .
+        run: node .github/scripts/release-notes.js > android/release-notes.md
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - name: Reuse the previous APK if its Android version matches
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '
+            map(select(.draft == false and .prerelease == false and (.tag_name | startswith("v"))))
+            | .[0] | select(any(.assets[]?; .name == "web-clipboard.apk")) | .tag_name')
+          if [[ -z "$previous" ]]; then
+            echo "No APK on the previous release. Building the first signed APK."
+            exit 0
+          fi
+
+          gh release download "$previous" --pattern web-clipboard.apk --dir "$RUNNER_TEMP"
+          summary=$(apkanalyzer apk summary "$RUNNER_TEMP/web-clipboard.apk")
+          read -r package code name <<< "$summary"
+          android_config_value() {
+            awk -v key="$1" '$1 == key && $2 == "=" { gsub(/"/, "", $3); print $3 }' app/build.gradle.kts
+          }
+          application_id=$(android_config_value applicationId)
+          version_code=$(android_config_value versionCode)
+          version_name=$(android_config_value versionName)
+          if [[ -z "$application_id" || -z "$version_code" || -z "$version_name" ]]; then
+            echo "::error::Cannot read Android version from app/build.gradle.kts"
+            exit 1
+          fi
+          if [[ "$package" == "$application_id" && "$code" == "$version_code" && "$name" == "$version_name" ]]; then
+            echo "Reusing Android $name ($code) from $previous"
+            mv "$RUNNER_TEMP/web-clipboard.apk" web-clipboard.apk
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.previous.outputs.reused != 'true'
+      - name: Build release APK
+        if: steps.previous.outputs.reused != 'true'
+        run: ./gradlew :app:assembleRelease
+      - name: Sign release APK
+        if: steps.previous.outputs.reused != 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keyfile="$RUNNER_TEMP/android-release.jks"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$keyfile"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out web-clipboard.apk app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Verify signed APK and read its version
+        id: verify
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose web-clipboard.apk
+          version=$(apkanalyzer manifest version-name web-clipboard.apk)
+          echo "version=${version:?Missing Android versionName}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-clipboard-${{ github.ref_name }}
+          path: |
+            android/web-clipboard.apk
+            android/release-notes.md
+          if-no-files-found: error
+
   build:
+    needs: prepare_release
+    # Only tag pushes require release files. PRs and manual builds skip preparation.
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.prepare_release.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,3 +184,22 @@ jobs:
           provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    needs: [prepare_release, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-clipboard-${{ github.ref_name }}
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_VERSION: ${{ needs.prepare_release.outputs.android_version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            "web-clipboard.apk#web-clipboard-android-v${ANDROID_VERSION}.apk" \
+            --title "Web Clipboard $GITHUB_REF_NAME" \
+            --notes-file release-notes.md

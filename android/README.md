@@ -2,6 +2,10 @@
 
 支持 Android 9 及以上版本。直接连接当前仓库的 Web Clipboard 服务，无需额外部署。安装后可以在手机上收发消息，也可以通过系统分享菜单快速上传。
 
+[下载最新版签名 APK](https://github.com/aiChenK/web-clipboard/releases/latest/download/web-clipboard.apk) · [全部发布](https://github.com/aiChenK/web-clipboard/releases) · [更新日志](../CHANGELOG.md)
+
+正式版随项目一起发布。GitHub Release 的附件显示名包含 Android 版本号，例如 `web-clipboard-android-v1.0.0.apk`。下载到本地的文件名为 `web-clipboard.apk`。
+
 ## 连接服务器
 
 1. 安装 APK，打开 Web Clipboard，输入网页版地址，点「检测服务器」。仅填域名时默认使用 HTTPS。反向代理请填写最终地址，应用不会跟随 HTTP 跳转。
@@ -73,7 +77,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 [Build Android APK](../.github/workflows/android-build.yml) 在 Android 相关改动的 PR、合并到 main 或手动触发时构建调试版。打开对应运行记录的 Artifacts，下载并解压 `web-clipboard-debug`。
 
-正式版使用独立的 `android-v*` 标签。先在 [app/build.gradle.kts](./app/build.gradle.kts) 中递增 `versionCode`、更新 `versionName`，再推送对应标签，例如 `android-v1.0.0`。标签构建使用以下 Actions secrets 签名，校验成功后将 APK 作为构建产物提供下载。
+**正式版**由[项目发布工作流](../.github/workflows/docker-publish.yml)随 `vX.Y.Z` 标签发布。Android 改动写入仓库根目录的 [CHANGELOG.md](../CHANGELOG.md)。仅更新 Android 时，也发布一个项目补丁版本。
+
+发布新版 Android 客户端前，在 [app/build.gradle.kts](./app/build.gradle.kts) 中递增 `versionCode` 并更新 `versionName`。若上一正式版的 APK 与当前包名和两个版本字段都一致，工作流会直接复用该文件。若没有可用的历史 APK 或版本发生变化，工作流会重新构建并签名。无论复用还是新建，工作流都会验签，再从最终 APK 读取 `versionName` 生成附件显示名。
+
+首次构建前配置以下 GitHub Actions secrets。
 
 | Secret | 内容 |
 | --- | --- |

@@ -118,7 +118,7 @@ npm start
 
 On Android 9 or later, the app connects to the same server as the web client. No additional service is required.
 
-1. **Install the app.** Follow the [local build instructions](./android/README.md#本地构建) (in Chinese) to build and install the debug app. Alternatively, download the `web-clipboard-debug` artifact from a **Build Android APK** debug run in GitHub Actions. Extract the archive and install the APK.
+1. **Install the app.** [Download the latest signed APK](https://github.com/aiChenK/web-clipboard/releases/latest/download/web-clipboard.apk) and install it. If the latest release has no APK yet or you need a debug build, [build locally](./android/README.md#本地构建) or [download a debug build](./android/README.md#github-actions) (instructions in Chinese).
 2. **Check the server.** Enter the web address your phone can reach and tap **检测服务器** (Check server). A domain without a scheme defaults to HTTPS. The app does not follow HTTP redirects, so enter the final URL if you use a reverse proxy.
 3. **Sign in and save.** Public sites load groups automatically. For a password-protected site, enter the access password. In multi-user mode, enter your username and password. Tap **测试连接并获取分组** (Test connection and load groups), choose a default group for shares from other apps, and save.
 
@@ -276,7 +276,11 @@ Ended links stay in the list for seven days. Removing a record keeps the message
 
 ## Changelog
 
-> [View full changelog](CHANGELOG.md)
+[Latest release](https://github.com/aiChenK/web-clipboard/releases/latest) · [All releases](https://github.com/aiChenK/web-clipboard/releases) · [Full changelog](CHANGELOG.md)
+
+The web client, server, and Android app share one changelog. Add a `## X.Y.Z（YYYY-MM-DD）` section at the top of `CHANGELOG.md` and push the matching `vX.Y.Z` tag. GitHub Actions validates and extracts the release notes, prepares the APK, and verifies its signature before building and pushing the Docker images. Once the push succeeds, the workflow creates a release with the verified notes and APK and marks it as Latest. The asset label includes the Android version, for example `web-clipboard-android-v1.0.0.apk`. The downloaded file keeps the name `web-clipboard.apk`.
+
+For Android-only changes, publish a patch release of the project. The Android app keeps its own version number. When the app version is unchanged, the workflow reuses the signed APK from the previous stable release. See [Android versioning and signing](android/README.md#github-actions).
 
 ## Tech Stack
 

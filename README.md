@@ -123,7 +123,7 @@ npm start
 
 Android 9 及以上版本可直接连接网页版使用的服务器，无需额外部署。
 
-1. **安装应用**。按[本地构建说明](./android/README.md#本地构建)构建并安装调试版，或从 GitHub Actions 的「Build Android APK」调试构建记录中下载 `web-clipboard-debug`，解压后安装 APK。
+1. **安装应用**。[下载最新版签名 APK](https://github.com/aiChenK/web-clipboard/releases/latest/download/web-clipboard.apk) 并安装。若最新发布尚未附带 APK 或需要调试版，可[本地构建](./android/README.md#本地构建)或[下载调试版](./android/README.md#github-actions)。
 2. **检测服务器**。输入手机能访问的网页版地址，点「检测服务器」。仅填域名时默认使用 HTTPS。应用不会跟随 HTTP 重定向，使用反向代理时请填写跳转后的最终地址。
 3. **登录并保存**。免密站点会直接加载分组。单用户模式填写访问密码，多用户模式填写用户名和密码，再点「测试连接并获取分组」。选择从其他应用分享时的默认分组，保存设置。
 
@@ -284,7 +284,11 @@ docker run -d \
 
 ## 更新日志
 
-> [查看完整更新日志](CHANGELOG.md)
+[最新版本](https://github.com/aiChenK/web-clipboard/releases/latest) · [全部发布](https://github.com/aiChenK/web-clipboard/releases) · [完整更新日志](CHANGELOG.md)
+
+Web、服务端和 Android 共用一份更新日志。发布前在 `CHANGELOG.md` 顶部按 `## X.Y.Z（YYYY-MM-DD）` 添加版本说明，再推送对应的 `vX.Y.Z` 标签。GitHub Actions 先校验并提取该版本的更新说明，准备并验签 APK，再构建和推送 Docker 镜像。镜像推送成功后，工作流使用已校验的说明和 APK 创建 Release 并标记为 Latest。附件显示名包含 Android 版本号，例如 `web-clipboard-android-v1.0.0.apk`，下载后的文件名仍为 `web-clipboard.apk`。
+
+仅更新 Android 时也发布一个项目补丁版本。Android 保留独立的版本号，版本未变时复用上一正式版的签名 APK。详见 [Android 版本与签名配置](android/README.md#github-actions)。
 
 ## 技术栈
 
