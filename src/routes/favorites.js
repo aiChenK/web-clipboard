@@ -1,67 +1,38 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
-const { getUserState, schedulePersist, filterMessages } = require('../storage');
+const { getUserStorage } = require('../storage');
 const { readMessageFilters, toPublicMessage } = require('../message');
-
-const { getMessageCounts, validateGroup } = require('../groups');
+const { validateGroup } = require('../groups');
 
 const router = express.Router();
 
-// 获取收藏列表（支持关键词搜索与分类筛选）
-router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
-
-  const favorites = filterMessages(state.messages.filter((msg) => msg.favorite), req.filters);
-
-  const counts = getMessageCounts(state);
+router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, async (req, res) => {
+  const { userId } = req;
+  const storage = getUserStorage(userId);
+  const paged = req.query.paged === 'true';
+  const page = paged
+    ? await storage.page({ ...req.pagination, ...req.filters, onlyFavorites: true })
+    : await storage.favorites(req.filters);
   res.json({
-    messages: favorites.map((msg) => toPublicMessage(msg, userId)),
-    total: favorites.length,
-    counts,
-    allFavoritesTotal: counts.favorites,
-    totalFavorites: filterMessages(state.messages, { groupId: req.groupId }).filter((msg) => msg.favorite).length
+    ...page,
+    messages: page.messages.map((msg) => toPublicMessage(msg, userId)),
+    total: paged ? page.total : page.messages.length,
+    allFavoritesTotal: page.counts.favorites
   });
 });
 
-// 收藏消息
-router.post('/:id/favorite', requireAuth, (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
+async function setFavorite(req, res) {
+  const { userId } = req;
   const { id } = req.params;
-  const message = state.messages.find((item) => item.id === id);
-  if (!message) {
-    return res.status(404).json({ error: '消息不存在' });
-  }
+  const favorite = req.method === 'POST';
+  const item = await getUserStorage(userId).update(id, 'favorite', favorite);
+  if (!item) return res.status(404).json({ error: '消息不存在' });
+  const message = toPublicMessage(item, userId);
+  req.app.get('io').broadcastFavorite(userId, { id, favorite, message });
+  return res.json({ success: true, message });
+}
 
-  message.favorite = true;
-  schedulePersist(userId);
-
-  const publicMessage = toPublicMessage(message, userId);
-
-  req.app.get('io').broadcastFavorite(userId, { id, favorite: true, message: publicMessage });
-
-  return res.json({ success: true, message: publicMessage });
-});
-
-// 取消收藏
-router.delete('/:id/favorite', requireAuth, (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
-  const { id } = req.params;
-  const message = state.messages.find((item) => item.id === id);
-  if (!message) {
-    return res.status(404).json({ error: '消息不存在' });
-  }
-
-  message.favorite = false;
-  schedulePersist(userId);
-
-  const publicMessage = toPublicMessage(message, userId);
-
-  req.app.get('io').broadcastFavorite(userId, { id, favorite: false, message: publicMessage });
-
-  return res.json({ success: true, message: publicMessage });
-});
+router.post('/:id/favorite', requireAuth, setFavorite);
+router.delete('/:id/favorite', requireAuth, setFavorite);
 
 module.exports = router;

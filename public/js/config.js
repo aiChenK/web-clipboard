@@ -11,6 +11,5 @@ export const HD_COMPRESS_MAX_EDGE = 3840;
 
 export const STORAGE_KEYS = {
   CLIENT_ID: 'web-clipboard-client-id',
-  MESSAGE_FILTERS: 'web-clipboard-message-filters',
-  ACTIVE_TAB: 'web-clipboard-active-tab'
+  MESSAGE_FILTERS: 'web-clipboard-message-filters'
 };

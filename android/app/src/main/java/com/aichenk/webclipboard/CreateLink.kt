@@ -88,8 +88,8 @@ private fun LinkForm(
     val validCollection = limits == null || (validName && validDescription &&
         (groupId == null || home.groups.any { it.id == groupId }) &&
         filesValue != null && filesValue in 1..limits.files && sizeValue != null && sizeValue in 1..limits.sizeMiB)
-    // 普通分享页通过 HTTP 请求头传递密码，收文件链接通过 JSON 验证。
-    val compatiblePassword = message == null || password.all {
+    // 旧版分享页直接通过 HTTP 请求头传递密码。
+    val compatiblePassword = message == null || config.supportsShareToken || password.all {
         it == '\t' || it in ' '..'~' || it in '\u0080'..'\u00ff'
     }
     val valid = compatiblePassword && validCollection && hoursValue != null && hoursValue in 1..config.maxHours &&

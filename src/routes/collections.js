@@ -1,23 +1,21 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const { getCollectionConfig } = require('../settings');
-const { hashPassword } = require('../users');
+const { hashPasswordAsync } = require('../users');
 const { createMessageId } = require('../utils');
-const { queuePersist, queueWrite } = require('../storage');
-const {
-  ownerAvailable, targetAvailable, saveCollection, getCollection, listCollections,
-  ownerView, getStatus, closeCollections, deleteHistory
-} = require('../collection');
+const { getUserStorage, queueWrite } = require('../storage');
+const { ownerAvailable } = require('../collection');
 
 const router = express.Router();
 router.use(requireAuth);
 
 router.get('/config', (req, res) => res.json(getCollectionConfig()));
 
-router.get('/', (req, res) => res.json({ collections: listCollections(req.userId) }));
+router.get('/', async (req, res) => res.json({ collections: await getUserStorage(req.userId).collections() }));
 
 router.post('/', (req, res) => queueWrite(async () => {
   const { userId } = req;
+  const storage = getUserStorage(userId);
   const config = getCollectionConfig();
   if (!config.enabled) return res.status(403).json({ error: '管理员已关闭收文件' });
   if (!ownerAvailable(userId)) return res.status(403).json({ error: '账号不可用' });
@@ -35,7 +33,7 @@ router.post('/', (req, res) => queueWrite(async () => {
   if (typeof password !== 'string' || (config.passwordRequired && !password.trim())) {
     return res.status(400).json({ error: '请设置访问密码' });
   }
-  if (groupId !== null && (!groupId || !targetAvailable({ userId, groupId }))) {
+  if (groupId !== null && !(await storage.groups()).some((item) => item.id === groupId)) {
     return res.status(400).json({ error: '接收分组不存在，请重新选择' });
   }
   for (const [label, value, limit] of [
@@ -47,35 +45,30 @@ router.post('/', (req, res) => queueWrite(async () => {
       return res.status(400).json({ error: `${label}须为 1 至 ${limit} 的整数` });
     }
   }
-  if (listCollections(userId).filter((item) => item.status === 'active').length >= config.maxActive) {
+  if ((await storage.collections()).filter((item) => item.status === 'active').length >= config.maxActive) {
     return res.status(409).json({ error: `最多同时使用 ${config.maxActive} 个收文件链接` });
   }
 
   const createdAt = Date.now();
   const record = {
     id: createMessageId(), userId, groupId, name: name.trim(), description: description.trim(),
-    password: password.trim() ? hashPassword(password) : null,
+    password: password.trim() ? await hashPasswordAsync(password) : null,
     createdAt, expiresHours, expiresAt: createdAt + expiresHours * 3600000,
     maxFiles, maxSizeMiB, closedAt: null, closeReason: null
   };
-  await saveCollection(record);
-  res.status(201).json(ownerView(record));
+  res.status(201).json(await storage.createCollection(record));
 }));
 
 router.post('/:id/close', (req, res) => queueWrite(async () => {
-  const record = getCollection(req.params.id);
-  if (record?.userId !== req.userId) return res.status(404).json({ error: '链接不存在' });
-  if (getStatus(record).status !== 'active') return res.status(409).json({ error: '链接已结束' });
-  await closeCollections('owner', (item) => item === record);
-  res.json(ownerView(getCollection(record.id)));
+  const result = await getUserStorage(req.userId).closeCollection(req.params.id);
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.json(result);
 }));
 
-router.delete('/:id', (req, res) => queuePersist(req.userId, async (persist, state) => {
-  const record = getCollection(req.params.id);
-  if (record?.userId !== req.userId) return res.status(404).json({ error: '链接不存在' });
-  if (getStatus(record).status === 'active') return res.status(409).json({ error: '请先关闭链接' });
-  await deleteHistory(record, persist, state);
-  res.json({ success: true });
+router.delete('/:id', (req, res) => queueWrite(async () => {
+  const result = await getUserStorage(req.userId).deleteHistory(req.params.id);
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.json(result);
 }));
 
 module.exports = router;

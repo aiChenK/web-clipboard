@@ -1,8 +1,6 @@
-const fs = require('fs/promises');
-const path = require('path');
-const { STORAGE_ROOT, BYTES_PER_MIB, MAX_MESSAGE_PAGE_SIZE } = require('./config');
+const { BYTES_PER_MIB, MAX_MESSAGE_PAGE_SIZE } = require('./config');
+const { request } = require('./database');
 
-const SETTINGS_FILE = path.join(STORAGE_ROOT, 'settings.json');
 // Node.js 超出定时器延迟上限会按 1 毫秒执行。
 const MAX_FILE_CLEANUP_INTERVAL_MINUTES = Math.floor(2_147_483_647 / (60 * 1000));
 const NUMBER_SETTING_LABELS = {
@@ -30,7 +28,7 @@ function readEnvInteger(name, fallback) {
 }
 
 const shareMaxExpireHours = readEnvInteger('SHARE_MAX_EXPIRE_HOURS', 168);
-let settings = {
+const defaults = {
   expireHours: readEnvInteger('EXPIRE_HOURS', 168),
   shareDefaultExpireHours: Math.min(168, shareMaxExpireHours),
   shareMaxExpireHours,
@@ -46,23 +44,13 @@ let settings = {
   socketSyncLimit: Math.min(readEnvInteger('SOCKET_SYNC_LIMIT', 20), MAX_MESSAGE_PAGE_SIZE),
   fileCleanupIntervalMinutes: Math.min(readEnvInteger('FILE_CLEANUP_INTERVAL_MINUTES', 30), MAX_FILE_CLEANUP_INTERVAL_MINUTES)
 };
-let saveChain = Promise.resolve();
+let overrides = {};
+let settings = defaults;
 
-function parseSettings(input) {
-  // 旧设置文件和已打开的旧管理页面没有后来新增的字段。
-  input = {
-    collectionEnabled: settings.collectionEnabled,
-    collectionPasswordRequired: settings.collectionPasswordRequired,
-    collectionMaxFiles: settings.collectionMaxFiles,
-    collectionMaxSizeMiB: settings.collectionMaxSizeMiB,
-    uploadMaxFileSizeMiB: settings.uploadMaxFileSizeMiB,
-    shareCreationDisabled: settings.shareCreationDisabled,
-    sharePasswordRequired: settings.sharePasswordRequired,
-    messagePageSize: settings.messagePageSize,
-    socketSyncLimit: settings.socketSyncLimit,
-    fileCleanupIntervalMinutes: settings.fileCleanupIntervalMinutes,
-    ...input
-  };
+function parseSettings(input, base = overrides) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('全站设置格式无效');
+  const explicit = { ...base, ...input };
+  input = { ...defaults, ...explicit };
   const parsed = {};
   for (const [key, label] of Object.entries(NUMBER_SETTING_LABELS)) {
     const value = input[key];
@@ -78,7 +66,10 @@ function parseSettings(input) {
     }
     parsed[key] = value;
   }
-  if (parsed.shareDefaultExpireHours > parsed.shareMaxExpireHours) {
+  // 未显式设置默认时长时，上限取合并后的值，避免重启后环境变化导致配置失效。
+  if (!Object.hasOwn(explicit, 'shareDefaultExpireHours')) {
+    parsed.shareDefaultExpireHours = Math.min(168, parsed.shareMaxExpireHours);
+  } else if (parsed.shareDefaultExpireHours > parsed.shareMaxExpireHours) {
     throw new Error('分享默认有效期不能超过最长有效期');
   }
   if (!Number.isSafeInteger(parsed.collectionMaxSizeMiB * BYTES_PER_MIB)) {
@@ -96,14 +87,9 @@ function parseSettings(input) {
   return parsed;
 }
 
-async function loadSettings() {
-  try {
-    const raw = await fs.readFile(SETTINGS_FILE, 'utf8');
-    settings = parseSettings(JSON.parse(raw));
-  } catch (error) {
-    if (error.code === 'ENOENT') return;
-    throw new Error(`读取全站设置失败（${SETTINGS_FILE}）：${error.message}`);
-  }
+function loadSettings(stored) {
+  settings = parseSettings(stored, {});
+  overrides = stored;
 }
 
 function getSettings() {
@@ -132,15 +118,12 @@ function getCollectionConfig() {
   };
 }
 
-function saveSettings(nextSettings) {
-  saveChain = saveChain.catch(() => {}).then(async () => {
-    const tmpFile = `${SETTINGS_FILE}.tmp`;
-    await fs.writeFile(tmpFile, JSON.stringify(nextSettings, null, 2), 'utf8');
-    await fs.rename(tmpFile, SETTINGS_FILE);
-    settings = nextSettings;
-    return settings;
-  });
-  return saveChain;
+async function saveSettings(next, input) {
+  const changes = Object.fromEntries(Object.entries(next).filter(([key]) => Object.hasOwn(input, key)));
+  await request('saveSettings', changes);
+  overrides = { ...overrides, ...changes };
+  settings = next;
+  return settings;
 }
 
 module.exports = { getSettings, getShareConfig, getCollectionConfig, loadSettings, parseSettings, saveSettings };

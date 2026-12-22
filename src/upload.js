@@ -1,4 +1,5 @@
 const fs = require('fs/promises');
+const { realpathSync, statSync } = require('node:fs');
 const path = require('path');
 const multer = require('multer');
 const { STORAGE_ROOT } = require('./config');
@@ -94,6 +95,21 @@ function resolveUploadAbsolute(relativePath, userId = null) {
   return absolutePath;
 }
 
+// 迁移和转交允许历史附件已缺失，但不接受越界路径或非文件。
+function storedAttachmentExists(root, ref, location = ref) {
+  const absolute = path.resolve(root, ref);
+  if (path.isAbsolute(ref) || !absolute.startsWith(path.resolve(root) + path.sep) ||
+      toPosixPath(path.relative(root, absolute)) !== ref) {
+    throw new Error(`附件路径无效，请核对 ${location}`);
+  }
+  const stat = statSync(absolute, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || !realpathSync(absolute).startsWith(realpathSync(root) + path.sep)) {
+    throw new Error(`附件无效，请核对 ${location}`);
+  }
+  return true;
+}
+
 // 删除文件（如存在）
 async function removeFileIfExists(relativePath, userId = null) {
   if (!relativePath) return;
@@ -137,6 +153,7 @@ module.exports = {
   saveUpload,
   discardUpload,
   resolveUploadAbsolute,
+  storedAttachmentExists,
   removeFileIfExists,
   getMessageFileRefs,
   deleteMessageFiles

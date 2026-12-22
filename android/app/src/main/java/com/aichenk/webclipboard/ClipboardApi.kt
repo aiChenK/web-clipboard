@@ -100,15 +100,21 @@ class ClipboardApi(val account: Account) {
         if (filters.keyword.isNotBlank()) query.addQueryParameter("keyword", filters.keyword.trim())
         if (filters.category != Category.ALL) query.addQueryParameter("category", filters.category.name.lowercase())
         if (filters.source != Source.ALL) query.addQueryParameter("source", filters.source.name.lowercase())
-        if (feed != Feed.Favorites && limit != null) query.addQueryParameter("limit", limit.toString())
+        if (feed == Feed.Favorites) query.addQueryParameter("paged", "true")
+        if (limit != null) query.addQueryParameter("limit", limit.toString())
         if (before != null) {
             query.addQueryParameter("before", before.timestamp.toString())
             query.addQueryParameter("beforeId", before.id)
+            before.resumeId?.let { query.addQueryParameter("resumeId", it) }
         }
         val result = request(query.build())
         val rows = result.getJSONArray("messages")
-        val messages = List(rows.length()) { rows.getJSONObject(it).toMessage(account.server) }
-        Page(messages, feed != Feed.Favorites && result.getBoolean("hasMore"), result.getInt("total"), result.readCounts())
+        val messages = List(rows.length()) {
+            val message = rows.getJSONObject(it).toMessage(account.server)
+            if (it == 0 && !result.isNull("nextId")) message.copy(resumeId = result.getString("nextId")) else message
+        }
+        val hasMore = if (feed == Feed.Favorites) result.optBoolean("hasMore") else result.getBoolean("hasMore")
+        Page(messages, hasMore, result.getInt("total"), result.readCounts())
     }
 
     suspend fun sendText(text: String, group: Group?) {

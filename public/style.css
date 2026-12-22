@@ -699,6 +699,7 @@ html[data-boot="pending"] #chat-section {
 
 .login-duration-container {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -708,6 +709,16 @@ html[data-boot="pending"] #chat-section {
   font-size: var(--fs-300);
   color: var(--muted);
   text-align: left;
+}
+
+#login-duration-hint {
+  flex-basis: 100%;
+  font-size: var(--fs-200);
+}
+
+.login-duration-container:has(option[value="remember"]:checked) #login-duration-hint span:last-child,
+.login-duration-container:not(:has(option[value="remember"]:checked)) #login-duration-hint span:first-child {
+  display: none;
 }
 
 .login-duration-select {

@@ -1,5 +1,5 @@
 // 页面和模块按这一修订号整批更新。
-const REVISION = '1.13.1';
+const REVISION = '2.0.0-r2';
 const CACHE_NAME = `web-clipboard-v${REVISION}`;
 const APP_SHELL = `/app-shell/${REVISION}`;
 const ASSETS = [
@@ -13,7 +13,7 @@ const ASSETS = [
   '/cache.js',
   `${APP_SHELL}/style.css`,
   `${APP_SHELL}/app.js`,
-  '/share.js',
+  `${APP_SHELL}/share.js`,
   '/manifest.json',
   '/heic2any.min.js',
   '/favicon.svg',

@@ -8,9 +8,9 @@
   <title>Web Clipboard - 用户管理</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta name="theme-color" content="#f3f2ee">
-  <link rel="stylesheet" href="/admin.css?v=1.13.1">
+  <link rel="stylesheet" href="/admin.css?v=2.0.0-r2">
   <!-- 主题引导：绘制前同步执行，避免深色用户首屏闪白 -->
-  <script src="/theme.js?v=1.13.1"></script>
+  <script src="/theme.js?v=2.0.0-r2"></script>
 </head>
 
 <body>
@@ -90,7 +90,7 @@
             <div class="value" id="stat-expire">-</div>
           </div>
           <div class="metric">
-            <div class="label">用户表</div>
+            <div class="label">数据库</div>
             <div class="value path" id="stat-users-file">-</div>
           </div>
           <div class="metric">
@@ -201,7 +201,7 @@
           </div>
           <label id="migrate-row" class="checkbox-row hidden">
             <input type="checkbox" id="migrate-legacy" checked>
-            <span>将现有单用户数据（<span class="mono">data/messages.json</span> 与 uploads）迁移给该用户</span>
+            <span>将单用户消息、分组与附件转交给该用户（仅限空账号）</span>
           </label>
           <p id="create-msg" class="msg"></p>
         </div>
@@ -224,7 +224,7 @@
                   <th>状态</th>
                   <th class="num">消息</th>
                   <th class="num col-favorite">收藏</th>
-                  <th class="num col-storage">占用</th>
+                  <th class="num col-storage">仅附件</th>
                   <th class="col-activity">最后活动</th>
                   <th class="head-actions">操作</th>
                 </tr>
@@ -246,7 +246,7 @@
   <div id="delete-modal" class="modal hidden">
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="delete-title">
       <h3 id="delete-title">删除用户</h3>
-      <p>即将删除用户 <strong id="delete-target"></strong>，该用户将立即无法登录，其分享链接会被一并清理。</p>
+      <p>即将删除用户 <strong id="delete-target"></strong>，该用户将立即无法登录，其分享和收文件链接会被清理。保留的数据将由同名新账号继承。</p>
       <label class="checkbox-row">
         <input type="checkbox" id="delete-purge">
         <span>同时删除该用户的消息与上传文件（不可恢复）</span>
@@ -278,7 +278,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="/admin.js?v=1.13.1"></script>
+  <script src="/admin.js?v=2.0.0-r2"></script>
 </body>
 
 </html>

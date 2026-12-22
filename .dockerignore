@@ -8,3 +8,14 @@ scripts.local/
 ecosystem.config.cjs
 data/
 android/
+.agent/
+graphify-out/
+**/clipboard.db*
+**/.storage-format
+**/.upload-transfer*.json*
+**/backups/
+**/users.json
+**/messages.json
+**/settings.json
+**/.mode
+**/uploads/

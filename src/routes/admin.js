@@ -12,7 +12,7 @@ const path = require('path');
 const {
   ADMIN_PASSWORD,
   APP_VERSION,
-  USERS_FILE,
+  DATABASE_FILE,
   STORAGE_ROOT
 } = require('../config');
 const { getSettings, getShareConfig, getCollectionConfig, parseSettings, saveSettings } = require('../settings');
@@ -29,20 +29,11 @@ const {
   PASSWORD_MAX_LENGTH,
   DISPLAY_NAME_MAX_LENGTH
 } = require('../users');
-const {
-  getUserState,
-  queueWrite,
-  dropUserState,
-  getUserDataDir,
-  loadPersistedState,
-  migrateLegacyData,
-  SINGLE_USER_DATA_FILE
-} = require('../storage');
-const { closeCollections, deleteCollections } = require('../collection');
+const { queueWrite, getUserDataDir, getUserUploadRoot } = require('../storage');
+const { request } = require('../database');
 const { timingSafeCompare } = require('../utils');
-const { syncModeAfterUserChange, getCurrentMode } = require('../mode');
+const { getCurrentMode } = require('../mode');
 const { socketHelper } = require('../socket');
-const { deleteSharesByUser, getShareList } = require('../share');
 const { scheduleOrphanFileCleanup } = require('../cleanup');
 
 const router = express.Router();
@@ -101,8 +92,8 @@ async function computeDirSize(dir) {
         try {
           const stats = await fs.stat(fullPath);
           total += stats.size;
-        } catch {
-          // 文件可能刚好被清理，忽略
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
         }
       }
     }
@@ -111,22 +102,24 @@ async function computeDirSize(dir) {
   return total;
 }
 
-async function getUserStorageBytes(userId) {
-  const cached = dirSizeCache.get(userId);
-  if (cached && Date.now() < cached.expiresAt) return cached.bytes;
-
-  const bytes = await computeDirSize(getUserDataDir(userId)).catch(() => 0);
-  dirSizeCache.set(userId, { bytes, expiresAt: Date.now() + DIR_SIZE_TTL_MS });
-  return bytes;
+function legacyDataExists() {
+  return request('legacyDataExists');
 }
 
-async function legacyDataExists() {
-  try {
-    await fs.access(SINGLE_USER_DATA_FILE);
-    return true;
-  } catch {
-    return false;
-  }
+async function userStats(userId) {
+  const stats = await request('stats', userId);
+  const cached = dirSizeCache.get(userId);
+  if (cached && Date.now() < cached.expiresAt) return { ...stats, ...cached.data };
+
+  const dir = await fs.stat(getUserDataDir(userId)).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  const hasDataDir = Boolean(dir?.isDirectory());
+  const storageBytes = hasDataDir ? await computeDirSize(getUserUploadRoot(userId)) : 0;
+  const data = { hasDataDir, storageBytes };
+  dirSizeCache.set(userId, { data, expiresAt: Date.now() + DIR_SIZE_TTL_MS });
+  return { ...stats, ...data };
 }
 
 function sendResultError(res, result) {
@@ -135,8 +128,7 @@ function sendResultError(res, result) {
     exists: 409,
     last_user: 409,
     invalid_id: 400,
-    invalid_password: 400,
-    io_error: 500
+    invalid_password: 400
   };
   return res.status(statusMap[result.code] || 400).json({ error: result.error });
 }
@@ -155,13 +147,7 @@ router.get('/session', wrap(async (req, res) => {
 
 router.get('/status', wrap(async (req, res) => {
   const users = listUsers();
-  let shareCount = 0;
-
-  try {
-    shareCount = (await getShareList(null)).length;
-  } catch {
-    shareCount = 0;
-  }
+  const shareCount = await request('shareCount');
 
   res.json({
     mode: getCurrentMode(),
@@ -170,22 +156,22 @@ router.get('/status', wrap(async (req, res) => {
     enabledUserCount: users.filter((user) => user.enabled).length,
     shareCount,
     storageRoot: STORAGE_ROOT,
-    usersFile: USERS_FILE,
+    databaseFile: DATABASE_FILE,
+    usersFile: DATABASE_FILE,
     ...getSettings(),
     legacyDataPending: await legacyDataExists(),
-    usersFileExists: await fs.access(USERS_FILE).then(() => true, () => false)
+    usersFileExists: await fs.access(DATABASE_FILE).then(() => true, () => false)
   });
 }));
 
 router.put('/settings', serialized(async (req, res) => {
-  let settings;
+  let candidate;
   try {
-    settings = parseSettings(req.body);
+    candidate = parseSettings(req.body);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
-  const saved = await saveSettings(settings);
-  if (!saved.collectionEnabled) await closeCollections('site');
+  const saved = await saveSettings(candidate, req.body);
   socketHelper.broadcastCollectionConfig(getCollectionConfig());
   scheduleOrphanFileCleanup(saved.fileCleanupIntervalMinutes);
   socketHelper.broadcastUploadLimit(saved.uploadMaxFileSizeMiB);
@@ -198,22 +184,7 @@ router.put('/settings', serialized(async (req, res) => {
 router.get('/users', wrap(async (req, res) => {
   const users = listUsers();
 
-  const enriched = await Promise.all(
-    users.map(async (user) => {
-      const state = getUserState(user.id);
-      const messages = state.messages || [];
-      const favoriteCount = messages.filter((message) => message.favorite).length;
-
-      return {
-        ...user,
-        messageCount: messages.length,
-        favoriteCount,
-        storageBytes: await getUserStorageBytes(user.id),
-        lastActivity: state.lastActivity || null,
-        hasDataDir: await fs.access(getUserDataDir(user.id)).then(() => true, () => false)
-      };
-    })
-  );
+  const enriched = await Promise.all(users.map(async (user) => ({ ...user, ...await userStats(user.id) })));
 
   res.json({
     users: enriched,
@@ -237,23 +208,27 @@ router.post('/users', serialized(async (req, res) => {
   if (previousMode !== getCurrentMode()) socketHelper.disconnectUser();
 
   let migrated = false;
+  let cleanupPending = false;
   if (migrateLegacy && (await legacyDataExists())) {
     try {
-      migrated = await migrateLegacyData(result.user.id);
+      const transfer = await request('transfer', result.user.id);
+      migrated = transfer.migrated;
+      cleanupPending = Boolean(transfer.cleanupPending);
     } catch (error) {
       console.error('迁移单用户数据失败:', error);
     }
   }
 
-  await loadPersistedState(result.user.id);
-  const modeChange = await syncModeAfterUserChange(previousMode);
+  dirSizeCache.delete(result.user.id);
+  const modeChanged = previousMode !== getCurrentMode();
 
   return res.status(201).json({
     user: result.user,
     migrated,
-    mode: modeChange.currentMode,
-    modeChanged: modeChange.changed,
-    sharesCleared: modeChange.clearedShares
+    cleanupPending,
+    mode: getCurrentMode(),
+    modeChanged,
+    sharesCleared: modeChanged
   });
 }));
 
@@ -280,10 +255,6 @@ router.patch('/users/:id', serialized(async (req, res) => {
     socketHelper.disconnectUser(userId);
   }
 
-  if (!result.user.enabled) {
-    await closeCollections('account', (record) => record.userId === userId);
-  }
-
   return res.json({ user: result.user });
 }));
 
@@ -300,34 +271,30 @@ router.delete('/users/:id', serialized(async (req, res) => {
   const allowLastUser = req.query.force === '1' || req.query.force === 'true';
   const previousMode = getCurrentMode();
 
-  const result = await deleteUser(userId, { allowLastUser });
+  const result = await deleteUser(userId, { allowLastUser, purge });
   if (!result.ok) return sendResultError(res, result);
 
   socketHelper.disconnectUser(isMultiUserMode() ? userId : undefined);
-  if (isMultiUserMode()) await deleteCollections(userId);
-  dropUserState(userId);
   dirSizeCache.delete(userId);
 
-  const sharesDeleted = await deleteSharesByUser(userId);
+  const { sharesDeleted } = result;
 
   let purged = false;
   if (purge) {
     try {
-      await fs.rm(getUserDataDir(userId), { recursive: true, force: true });
+      await fs.rm(getUserUploadRoot(userId), { recursive: true, force: true });
       purged = true;
     } catch (error) {
       console.error(`清除用户 ${userId} 数据目录失败:`, error);
     }
   }
 
-  const modeChange = await syncModeAfterUserChange(previousMode);
-
   return res.json({
     deleted: result.user.id,
     purged,
     sharesDeleted,
-    mode: modeChange.currentMode,
-    modeChanged: modeChange.changed
+    mode: getCurrentMode(),
+    modeChanged: previousMode !== getCurrentMode()
   });
 }));
 
@@ -338,8 +305,6 @@ router.get('/users/:id', wrap(async (req, res) => {
   const user = getUser(userId);
   if (!user) return res.status(404).json({ error: '用户不存在' });
 
-  const state = getUserState(userId);
-
   res.json({
     user: {
       id: user.id,
@@ -348,13 +313,7 @@ router.get('/users/:id', wrap(async (req, res) => {
       createdAt: user.createdAt,
       updatedAt: user.updatedAt
     },
-    stats: {
-      messageCount: (state.messages || []).length,
-      favoriteCount: (state.messages || []).filter((message) => message.favorite).length,
-      storageBytes: await getUserStorageBytes(userId),
-      lastActivity: state.lastActivity || null,
-      hasDataDir: await fs.access(getUserDataDir(userId)).then(() => true, () => false)
-    }
+    stats: await userStats(userId)
   });
 }));
 
@@ -369,17 +328,17 @@ router.post('/migrate-legacy', serialized(async (req, res) => {
     return res.status(409).json({ error: '没有可迁移的单用户数据' });
   }
 
-  const migrated = await migrateLegacyData(userId);
+  const { migrated, cleanupPending = false } = await request('transfer', userId);
   if (migrated) {
-    await loadPersistedState(userId);
     dirSizeCache.delete(userId);
   }
 
-  return res.json({ migrated, userId });
+  return res.json({ migrated, cleanupPending, userId });
 }));
 
 // 统一错误出口：避免把堆栈泄漏给客户端
 router.use((error, req, res, next) => {
+  if (error.code === 'HASH_BUSY') return next(error);
   console.error('管理端接口异常:', error);
   if (res.headersSent) return next(error);
   return res.status(500).json({ error: '管理端内部错误' });

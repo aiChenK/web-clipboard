@@ -2,12 +2,12 @@ const fs = require('fs/promises');
 const path = require('path');
 const { STORAGE_ROOT } = require('./config');
 const { getSettings } = require('./settings');
-const { isMultiUserMode } = require('./users');
-const { getUserState, userStates, loadPersistedState, getUploadRoot, schedulePersist } = require('./storage');
-const { deleteMessageFiles, getMessageFileRefs } = require('./upload');
+const { isMultiUserMode, listUserIds } = require('./users');
+const { request } = require('./database');
+const { getUploadRoot } = require('./storage');
+const { deleteMessageFiles } = require('./upload');
 const { toPosixPath } = require('./utils');
-const { cleanupExpiredShares, deleteSharesByMessageId } = require('./share');
-const { cleanupCollections } = require('./collection');
+const { reconcileCollections } = require('./collection');
 const { socketHelper } = require('./socket');
 
 let cleanupRunning = false;
@@ -15,68 +15,20 @@ let orphanCleanupTimer;
 let orphanCleanupIntervalMinutes;
 const ORPHAN_FILE_GRACE_MS = 5 * 60 * 1000;
 
-// 清理过期数据
-async function cleanupExpiredData(userId = null) {
-  const state = getUserState(userId);
-  const cutoff = Date.now() - getSettings().expireHours * 60 * 60 * 1000;
-  const protectedGroups = new Set(state.groups.filter((group) => group.neverExpire).map((group) => group.id));
-  const keptMessages = [];
-  const expiredMessages = [];
-
-  for (const msg of state.messages) {
-    if (msg.favorite || msg.timestamp >= cutoff || protectedGroups.has(msg.groupId)) {
-      keptMessages.push(msg);
-    } else {
-      expiredMessages.push(msg);
-    }
-  }
-
-  if (expiredMessages.length === 0) {
-    return;
-  }
-
-  state.messages = keptMessages;
-  schedulePersist(userId);
-
-  // 广播通知客户端移除过期消息
-  if (socketHelper.io) {
-    socketHelper.broadcastClear(userId, { ids: expiredMessages.map((msg) => msg.id) });
-  }
-
-  // 清理关联分享
-  await Promise.allSettled(expiredMessages.map((msg) => deleteSharesByMessageId(msg.id, userId))).catch((error) => {
-    console.error('清理过期分享失败:', error);
-  });
-
-  // 清理过期文件
-  Promise.allSettled(expiredMessages.map((msg) => deleteMessageFiles(msg, userId))).catch((error) => {
-    console.error('清理过期文件失败:', error);
-  });
-}
-
-// 清理所有用户过期数据
 async function cleanupAllUsersExpiredData() {
-  if (isMultiUserMode()) {
-    const usersDir = path.join(STORAGE_ROOT, 'users');
-    let userDirs = [];
-    try {
-      const entries = await fs.readdir(usersDir, { withFileTypes: true });
-      userDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.error('扫描用户目录失败:', error);
-      }
-      return;
+  const cutoff = Date.now() - getSettings().expireHours * 3600000;
+  while (true) {
+    const removed = await request('expire', cutoff);
+    const byUser = new Map();
+    for (const item of removed) {
+      if (!byUser.has(item.userId)) byUser.set(item.userId, []);
+      byUser.get(item.userId).push(item.id);
     }
-
-    for (const userId of userDirs) {
-      if (!userStates.has(userId)) {
-        await loadPersistedState(userId);
-      }
-      await cleanupExpiredData(userId);
+    if (socketHelper.io) {
+      for (const [userId, ids] of byUser) socketHelper.broadcastClear(userId, { ids });
     }
-  } else {
-    await cleanupExpiredData(null);
+    for (const message of removed) await deleteMessageFiles(message, message.userId);
+    if (removed.length < 500) return;
   }
 }
 
@@ -142,13 +94,7 @@ async function cleanupOrphanDiskFiles(userId = null, { graceMs = ORPHAN_FILE_GRA
 
   try {
     const uploadRoot = getUploadRoot(userId);
-    const state = getUserState(userId);
-
-    const referenced = new Set();
-    for (const msg of state.messages) {
-      const refs = getMessageFileRefs(msg);
-      refs.forEach((item) => referenced.add(item));
-    }
+    const referenced = await request('references', userId);
 
     const allFiles = await listAllFilesRecursive(uploadRoot);
     const now = Date.now();
@@ -185,25 +131,9 @@ async function cleanupOrphanDiskFiles(userId = null, { graceMs = ORPHAN_FILE_GRA
 }
 
 // 清理所有用户孤儿文件
-async function cleanupAllUsersOrphanFiles() {
-  if (isMultiUserMode()) {
-    const usersDir = path.join(STORAGE_ROOT, 'users');
-    let userDirs = [];
-    try {
-      const entries = await fs.readdir(usersDir, { withFileTypes: true });
-      userDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.error('扫描用户目录失败:', error);
-      }
-    }
-
-    for (const userId of userDirs) {
-      await cleanupOrphanDiskFiles(userId);
-    }
-  } else {
-    await cleanupOrphanDiskFiles(null);
-  }
+async function cleanupAllUsersOrphanFiles(options) {
+  const owners = isMultiUserMode() ? listUserIds() : [null];
+  for (const userId of owners) await cleanupOrphanDiskFiles(userId, options);
 }
 
 // 清理 temp 目录中的孤儿临时上传文件（默认清理超过 2 小时的遗留文件）
@@ -213,19 +143,23 @@ async function cleanupTempUploads(maxAgeMs = 2 * 60 * 60 * 1000) {
     const allTempFiles = await listAllFilesRecursive(tempRoot);
     const now = Date.now();
     let removedCount = 0;
+    const failures = new Map();
 
     for (const filePath of allTempFiles) {
       try {
         const stats = await fs.stat(filePath);
         if (now - stats.mtimeMs > maxAgeMs) {
-          await fs.unlink(filePath).catch(() => {});
+          await fs.unlink(filePath);
           removedCount += 1;
         }
-      } catch (e) {
-        // 文件可能在处理中被正常 rename，忽略 ENOENT
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        if (!error.code) throw error;
+        failures.set(error.code, (failures.get(error.code) || 0) + 1);
       }
     }
 
+    if (failures.size) console.error('部分临时文件清理失败', Object.fromEntries(failures));
     await removeEmptyDirsRecursive(tempRoot, true);
 
     if (removedCount > 0) {
@@ -238,33 +172,45 @@ async function cleanupTempUploads(maxAgeMs = 2 * 60 * 60 * 1000) {
   }
 }
 
+const timers = new Set();
+const jobs = new Set();
+
+function schedule(task, minutes) {
+  const timer = setInterval(() => {
+    const job = task().catch((error) => console.error('定时清理失败:', error))
+      .finally(() => jobs.delete(job));
+    jobs.add(job);
+  }, minutes * 60000);
+  timers.add(timer);
+  return timer;
+}
+
 function scheduleOrphanFileCleanup(intervalMinutes) {
   if (intervalMinutes === orphanCleanupIntervalMinutes) return;
   clearInterval(orphanCleanupTimer);
-  orphanCleanupTimer = setInterval(cleanupAllUsersOrphanFiles, intervalMinutes * 60 * 1000);
+  timers.delete(orphanCleanupTimer);
+  orphanCleanupTimer = schedule(cleanupAllUsersOrphanFiles, intervalMinutes);
   orphanCleanupIntervalMinutes = intervalMinutes;
 }
 
-// 启动清理定时任务
-function startCleanupSchedulers() {
-  // 服务启动时立即执行一次过期数据、分享清理与临时上传清理
-  cleanupAllUsersExpiredData().catch((error) => console.error('初始过期数据清理失败:', error));
-  cleanupExpiredShares().catch((error) => console.error('初始过期分享清理失败:', error));
-  cleanupTempUploads().catch((error) => console.error('初始临时文件清理失败:', error));
-
-  setInterval(cleanupAllUsersExpiredData, 5 * 60 * 1000);
+async function startCleanupSchedulers() {
+  await reconcileCollections();
+  await cleanupAllUsersExpiredData();
+  await cleanupAllUsersOrphanFiles({ graceMs: 0 });
+  await cleanupTempUploads();
+  schedule(cleanupAllUsersExpiredData, 5);
   scheduleOrphanFileCleanup(getSettings().fileCleanupIntervalMinutes);
-  setInterval(() => cleanupCollections().catch((error) => console.error('清理收文件历史失败:', error)), 5 * 60 * 1000);
-  setInterval(cleanupExpiredShares, 5 * 60 * 1000);
-  setInterval(cleanupTempUploads, 30 * 60 * 1000); // 每 30 分钟清理一次遗留临时文件
+  schedule(reconcileCollections, 5);
+  schedule(() => request('cleanupSessions'), 30);
+  schedule(cleanupTempUploads, 30);
+}
+
+async function stopCleanupSchedulers() {
+  for (const timer of timers) clearInterval(timer);
+  await Promise.all(jobs);
 }
 
 module.exports = {
-  cleanupExpiredData,
-  cleanupAllUsersExpiredData,
-  cleanupOrphanDiskFiles,
-  cleanupAllUsersOrphanFiles,
-  cleanupTempUploads,
-  scheduleOrphanFileCleanup,
-  startCleanupSchedulers
+  cleanupAllUsersExpiredData, cleanupOrphanDiskFiles, scheduleOrphanFileCleanup,
+  startCleanupSchedulers, stopCleanupSchedulers
 };

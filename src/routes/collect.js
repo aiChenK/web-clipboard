@@ -18,8 +18,8 @@ function uploadToken(record) {
   return createHmac('sha256', tokenKey).update(record.id).digest('base64url');
 }
 
-router.use('/:id', (req, res, next) => {
-  const link = checkLink(req.params.id);
+router.use('/:id', async (req, res, next) => {
+  const link = await checkLink(req.params.id);
   if (link.error) return res.status(link.status).json({ error: link.error });
   req.link = link;
   req.verified = !link.record.password || timingSafeCompare(req.get('X-Collection-Token'), uploadToken(link.record));
@@ -36,10 +36,10 @@ router.get('/:id', (req, res) => {
   });
 });
 
-router.post('/:id/verify', collectionVerifyLimiter, (req, res) => {
+router.post('/:id/verify', collectionVerifyLimiter, async (req, res) => {
   const { record } = req.link;
   const password = req.body?.password;
-  if (typeof password !== 'string' || !verifyPassword(record.password, password)) {
+  if (typeof password !== 'string' || !await verifyPassword(record.password, password)) {
     return res.status(401).json({ error: '访问密码错误' });
   }
   res.json({ token: uploadToken(record) });

@@ -16,9 +16,10 @@ function isSameOrigin(req) {
 function setupTransport(io, app) {
   // Engine.IO 的轮询和升级请求均不经过 Express，复用其协议解析规则判断同源。
   io.engine.use((req, res, next) => {
+    const request = Object.assign(Object.create(app.request), { headers: req.headers, socket: req.socket });
+    req.clientIp = request.ip;
     const { origin } = req.headers;
     if (origin === undefined || socketOrigins.includes(origin)) return next();
-    const request = Object.assign(Object.create(app.request), { headers: req.headers, socket: req.socket });
     if (!isSameOrigin(request)) return next(new Error('来源不允许'));
     next();
   });

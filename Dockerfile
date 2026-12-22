@@ -3,9 +3,12 @@ FROM node:22-alpine
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN node -p "JSON.stringify({node:process.version,sqlite:process.versions.sqlite})" \
+  && npm ci --omit=dev --engine-strict
 
-COPY . .
+COPY server.js ./
+COPY src/ ./src/
+COPY public/ ./public/
 
 EXPOSE 3000
 

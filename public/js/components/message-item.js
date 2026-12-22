@@ -7,7 +7,6 @@ import { authFetch } from '../api.js';
 import { copyTextToClipboard, copyImageToClipboard, copyOriginalImageWithFallback } from '../media/clipboard.js';
 
 export function createMessageElement(msg, {
-  isFavoritesView = false,
   searchKeyword = '',
   onOpenTextViewer,
   onOpenImageViewer,
@@ -160,10 +159,6 @@ export function createMessageElement(msg, {
     img.addEventListener('load', () => {
       img.classList.remove('loading');
       placeholder.classList.add('hidden');
-      if (state.shouldStickToBottom) {
-        const list = document.getElementById('messages-list');
-        if (list) list.scrollTop = list.scrollHeight;
-      }
     });
 
     img.addEventListener('error', () => {

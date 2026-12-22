@@ -60,10 +60,12 @@ export async function login(userId, password, duration) {
 }
 
 // 分页获取消息列表（支持关键词搜索与分类筛选）
-export async function fetchMessages({ before, beforeId, limit, keyword, category, source, collectionId, groupId, excludeFavorites } = {}) {
+export async function fetchMessages({ before, beforeId, resumeId, limit, keyword, category, source, collectionId, groupId, excludeFavorites, favorites } = {}) {
   const params = new URLSearchParams();
-  if (before) params.set('before', before);
+  if (favorites) params.set('paged', 'true');
+  if (before != null) params.set('before', before);
   if (beforeId) params.set('beforeId', beforeId);
+  if (resumeId) params.set('resumeId', resumeId);
   if (limit) params.set('limit', limit);
   if (groupId && groupId !== 'all') params.set('groupId', groupId);
   if (excludeFavorites) params.set('excludeFavorites', 'true');
@@ -72,25 +74,9 @@ export async function fetchMessages({ before, beforeId, limit, keyword, category
   if (collectionId) params.set('collectionId', collectionId);
   if (category && category !== 'all') params.set('category', category);
 
-  const response = await authFetch(`/api/messages?${params.toString()}`);
+  const response = await authFetch(`/api/${favorites ? 'favorites' : 'messages'}?${params.toString()}`);
   if (!response.ok) {
     throw new Error(`获取消息列表失败: ${response.status}`);
-  }
-  return response.json();
-}
-
-// 获取收藏列表（支持关键词搜索与分类筛选）
-export async function fetchFavorites({ keyword, category, source, collectionId, groupId } = {}) {
-  const params = new URLSearchParams();
-  if (groupId && groupId !== 'all') params.set('groupId', groupId);
-  if (keyword) params.set('keyword', keyword);
-  if (source && source !== 'all') params.set('source', source);
-  if (collectionId) params.set('collectionId', collectionId);
-  if (category && category !== 'all') params.set('category', category);
-
-  const response = await authFetch(`/api/favorites?${params.toString()}`);
-  if (!response.ok) {
-    throw new Error(`获取收藏列表失败: ${response.status}`);
   }
   return response.json();
 }

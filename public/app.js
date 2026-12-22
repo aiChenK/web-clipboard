@@ -22,7 +22,6 @@ import {
   login as apiLogin,
   logout as apiLogout,
   fetchMessages,
-  fetchFavorites,
   sendTextMessage,
   uploadMediaWithProgress,
   toggleFavorite as apiToggleFavorite,
@@ -276,8 +275,7 @@ function updateTabCounts() {
 function updateMessageCount() {
   if (messageCount) {
     if (state.isSearchActive || isFilteringAllMessages()) {
-      const list = state.currentTab === 'favorites' ? state.favorites : state.messages;
-      messageCount.textContent = `筛选结果: ${list.length}/${state.searchTotal} 条`;
+      messageCount.textContent = `筛选结果: ${state.messages.length}/${state.searchTotal} 条`;
     } else {
       // 分页只加载了最近一页，状态栏与标签页计数都用服务端总数，避免显示「已加载条数」
       messageCount.textContent = state.currentTab === 'favorites' ? `${state.counts.favorites} 条收藏` : `${state.totalMessages} 条消息`;
@@ -296,23 +294,28 @@ function updateMessageCount() {
 }
 
 function renderLoadingState() {
-  revokeBlobUrls(messagesList);
-  messagesList.innerHTML = '<div class="messages-loading">正在加载消息...</div>';
+  const list = activeList();
+  revokeBlobUrls(list);
+  list.innerHTML = '<div class="messages-loading">正在加载消息...</div>';
   updateMessageCount();
 }
 
 function renderEmptyState() {
-  revokeBlobUrls(messagesList);
+  const list = activeList();
+  revokeBlobUrls(list);
   let title = '暂无消息';
   let hint = '发送文字、图片或文件开始使用';
-  if (isFilteringAllMessages()) {
+  if (state.currentTab === 'favorites') {
+    title = state.isSearchActive ? '未找到符合条件的收藏消息' : '暂无收藏';
+    hint = state.isSearchActive ? '请尝试更换关键词或分类选项' : '点击消息旁的 ☆ 收藏重要内容';
+  } else if (isFilteringAllMessages()) {
     title = '当前筛选条件下暂无消息';
     hint = '试试调整搜索框右侧的筛选选项';
   } else if (state.isSearchActive) {
     title = '未找到匹配的消息';
     hint = '请尝试更换关键词或分类选项';
   }
-  messagesList.innerHTML = `
+  list.innerHTML = `
     <div class="empty-state">
       <p>${title}</p>
       <p style="font-size: 0.8rem; margin-top: 8px;">${hint}</p>
@@ -322,13 +325,9 @@ function renderEmptyState() {
 }
 
 function renderMessages({ scrollBottom = false } = {}) {
+  const list = activeList();
   renderOlderMessagesControl();
   groupControls.closeMoveMenu();
-  if (state.isInitialLoading && state.messages.length === 0) {
-    renderLoadingState();
-    return;
-  }
-
   if (state.messages.length === 0) {
     renderEmptyState();
     return;
@@ -339,32 +338,33 @@ function renderMessages({ scrollBottom = false } = {}) {
     fragment.appendChild(createMessageRow(msg));
   });
 
-  revokeBlobUrls(messagesList);
-  messagesList.innerHTML = '';
-  messagesList.appendChild(fragment);
-  if (selection && state.currentTab === 'messages') markSelectedRows();
+  revokeBlobUrls(list);
+  list.innerHTML = '';
+  list.appendChild(fragment);
+  if (selection) markSelectedRows();
   updateMessageCount();
 
   if (scrollBottom) {
-    messagesList.scrollTop = messagesList.scrollHeight;
+    list.scrollTop = list.scrollHeight;
   }
 }
 
 function appendSingleMessage(msg, { isLocal = false } = {}) {
-  const isNearBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 150;
-  const emptyEl = messagesList.querySelector('.empty-state, .messages-loading');
+  const list = activeList();
+  const isNearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 150;
+  const emptyEl = list.querySelector('.empty-state, .messages-loading');
   if (emptyEl) {
-    revokeBlobUrls(messagesList);
-    messagesList.innerHTML = '';
+    revokeBlobUrls(list);
+    list.innerHTML = '';
   }
 
   const el = createMessageRow(msg);
   el.classList.toggle('just-sent', isLocal);
-  messagesList.appendChild(el);
+  list.appendChild(el);
   updateMessageCount();
 
-  if (isNearBottom || state.shouldStickToBottom) {
-    messagesList.scrollTop = messagesList.scrollHeight;
+  if (isNearBottom) {
+    list.scrollTop = list.scrollHeight;
   }
 }
 
@@ -397,12 +397,8 @@ function toggleSelection(id) {
   syncMessageActions(true);
 }
 
-function activeMessages() {
-  return state.currentTab === 'favorites' ? state.favorites : state.messages;
-}
-
 function findActiveMessage(id) {
-  return activeMessages().find((message) => message.id === id);
+  return state.messages.find((message) => message.id === id);
 }
 
 function activeList() {
@@ -434,7 +430,7 @@ function syncMessageActions(changed = false) {
     }
     return;
   }
-  const { messages, missing } = selection.reconcile(activeMessages());
+  const { messages, missing } = selection.reconcile(state.messages);
   if (missing) {
     pluginManager.close();
     batchActions.close();
@@ -503,9 +499,8 @@ function applyBatch(result) {
   return applyMessageChanges(result.messages);
 }
 
-function createMessageRow(msg, isFavoritesView = false) {
+function createMessageRow(msg) {
   return createMessageElement(msg, {
-    isFavoritesView,
     searchKeyword: state.searchKeyword,
     onOpenTextViewer: (m) => textViewerModal.open(m),
     messageActions: pluginManager.createMessageActions(msg),
@@ -538,20 +533,12 @@ function applyMessageChange(message) {
 function applyMessageChanges(messages) {
   const cursor = state.messagePageCursor;
   const hadMessages = state.messages.length > 0;
-  const hadFavorites = state.favorites.length > 0;
-  const isFavoritesView = state.currentTab === 'favorites';
-
   for (const message of messages) {
     const inLoadedRange = !state.hasMoreMessages || !cursor || message.timestamp >= cursor.timestamp;
-    updateMessageInList(state.messages, messagesList, message, inLoadedRange && matchesMessageList(message));
-    updateMessageInList(state.favorites, isFavoritesView ? favoritesList : null, message, message.favorite && matchesCurrentSearch(message));
+    updateMessageInList(state.messages, activeList(), message, inLoadedRange && matchesMessageList(message));
   }
-  state.messagePageCursor = state.messages[0] || null;
+  if (!state.hasMoreMessages) state.messagePageCursor = state.messages[0] || null;
   if (selection || pluginManager.isOpen) syncMessageActions();
-  if (isFavoritesView) {
-    state.searchTotal = state.favorites.length;
-    if (hadFavorites && !state.favorites.length) renderFavorites();
-  }
   if (hadMessages && !state.messages.length && !state.isInitialLoading) {
     if (state.hasMoreMessages) return loadInitialMessages({ scrollBottom: false });
     renderEmptyState();
@@ -563,7 +550,7 @@ function applyMessageChanges(messages) {
 function updateMessageInList(messages, container, message, include) {
   const index = messages.findIndex((item) => item.id === message.id);
   if (index === -1 && !include) return;
-  const row = container?.querySelector(`.message[data-id="${CSS.escape(message.id)}"]`);
+  const row = container.querySelector(`.message[data-id="${CSS.escape(message.id)}"]`);
 
   if (index !== -1 && include) {
     // 事件处理器持有原消息对象，原位更新以保留菜单状态和媒体播放位置。
@@ -584,7 +571,6 @@ function updateMessageInList(messages, container, message, include) {
     const nextIndex = messages.findIndex((item) => item.timestamp > message.timestamp);
     const nextMessage = messages[nextIndex];
     messages.splice(nextIndex === -1 ? messages.length : nextIndex, 0, message);
-    if (!container) return;
     anchor = nextMessage && container.querySelector(`.message[data-id="${CSS.escape(nextMessage.id)}"]`);
   } else {
     messages.splice(index, 1);
@@ -597,7 +583,7 @@ function updateMessageInList(messages, container, message, include) {
   const keepAnchor = anchorTop !== undefined && changeTop <= container.getBoundingClientRect().top;
   if (include) {
     container.querySelector('.empty-state, .messages-loading')?.remove();
-    container.insertBefore(createMessageRow(message, container === favoritesList), anchor || null);
+    container.insertBefore(createMessageRow(message), anchor || null);
   } else {
     revokeBlobUrls(row);
     row.remove();
@@ -607,14 +593,9 @@ function updateMessageInList(messages, container, message, include) {
 
 function removeSingleMessage(id) {
   // 删除会同时经本端调用与 socket 广播到达，第二次已无此消息，据此保证计数只减一次
-  const removedMessage = state.messages.find((message) => message.id === id);
-  const removedFavorite = state.favorites.find((message) => message.id === id);
-
+  const removed = findActiveMessage(id);
   state.messages = state.messages.filter((m) => m.id !== id);
-  state.favorites = state.favorites.filter((m) => m.id !== id);
-
   if (selection || pluginManager.isOpen) syncMessageActions();
-  const removed = removedMessage || removedFavorite;
   if (removed && !(getMessageFilters().groupId === 'ungrouped' && removed.groupId)) {
     state.totalMessages = Math.max(state.totalMessages - 1, 0);
     if (removed.favorite) {
@@ -622,16 +603,12 @@ function removeSingleMessage(id) {
     }
   }
 
-  if (state.currentTab === 'favorites') {
-    state.searchTotal = state.favorites.length;
-  } else if (removedMessage) {
-    state.searchTotal = Math.max(state.searchTotal - 1, 0);
-  }
+  if (removed) state.searchTotal = Math.max(state.searchTotal - 1, 0);
   updateMessageCount();
   updateSearchResultCount();
   groupControls.closeMoveMenu();
 
-  removeMessageRow(messagesList, id, () => {
+  removeMessageRow(activeList(), id, () => {
     if (state.messages.length || state.isInitialLoading) return;
     if (state.hasMoreMessages) {
       loadInitialMessages({ scrollBottom: false });
@@ -639,9 +616,6 @@ function removeSingleMessage(id) {
     }
     renderOlderMessagesControl();
     renderEmptyState();
-  });
-  removeMessageRow(favoritesList, id, () => {
-    if (!state.favorites.length) renderFavorites();
   });
 
   if (window.ImageCache) {
@@ -705,74 +679,15 @@ function updateSingleMessageRemark(id, remark) {
     }
   };
 
-  updateDom(messagesList);
-  updateDom(favoritesList);
-
-  const m = state.messages.find((item) => item.id === id);
-  if (m) m.remark = remark;
-  const f = state.favorites.find((item) => item.id === id);
-  if (f) f.remark = remark;
-}
-
-// ========== 收藏标签页 ==========
-function renderFavorites() {
-  groupControls.closeMoveMenu();
-  if (!favoritesList) return;
-  if (state.favorites.length === 0) {
-    revokeBlobUrls(favoritesList);
-    favoritesList.innerHTML = `
-      <div class="empty-state">
-        <p>${state.isSearchActive ? '未找到符合条件的收藏消息' : '暂无收藏'}</p>
-        <p style="font-size: 0.8rem; margin-top: 8px;">${state.isSearchActive ? '请尝试更换关键词或分类选项' : '点击消息旁的 ☆ 收藏重要内容'}</p>
-      </div>
-    `;
-    return;
-  }
-
-  const fragment = document.createDocumentFragment();
-  state.favorites.forEach((msg) => {
-    fragment.appendChild(createMessageRow(msg, true));
-  });
-
-  revokeBlobUrls(favoritesList);
-  favoritesList.innerHTML = '';
-  favoritesList.appendChild(fragment);
-  if (selection && state.currentTab === 'favorites') markSelectedRows();
-}
-
-async function loadFavorites() {
-  const viewKey = getViewKey();
-  try {
-    const data = await fetchFavorites({
-      keyword: state.searchKeyword,
-      category: state.searchCategory,
-      source: messageSource.value,
-      collectionId: selectedCollection?.id,
-      groupId: state.currentGroup
-    });
-    if (!state.isAuthenticated || viewKey !== getViewKey()) return;
-    state.favorites = data.messages || [];
-    state.counts = data.counts;
-    if (state.currentTab === 'favorites') state.searchTotal = Number.isFinite(data.total) ? data.total : (data.messages ? data.messages.length : 0);
-    updateMessageCount();
-    updateSearchResultCount();
-    if (state.currentTab === 'favorites') {
-      syncMessageActions();
-      renderFavorites();
-    }
-  } catch (error) {
-    console.error('加载收藏失败:', error);
-  }
+  updateDom(activeList());
+  const message = findActiveMessage(id);
+  if (message) message.remark = remark;
 }
 
 async function handleToggleFavorite(id) {
   const userId = state.userId;
   try {
-    const msgInList = state.messages.find((m) => m.id === id);
-    const msgInFav = state.favorites.find((f) => f.id === id);
-    const isCurrentlyFav = msgInList ? Boolean(msgInList.favorite) : Boolean(msgInFav);
-    const newStatus = !isCurrentlyFav;
-
+    const newStatus = !findActiveMessage(id)?.favorite;
     const res = await apiToggleFavorite(id, newStatus);
     if (!state.isAuthenticated || state.userId !== userId) return;
     await applyFavorite(res);
@@ -800,7 +715,7 @@ const groupControls = new GroupControls({
   onConfirm: showConfirmModal
 });
 
-// 主列表和清空共用分组范围，收藏列表仍独立查询全部收藏。
+// 隐藏已分组同时影响清空范围，收藏列表本身仍覆盖全部分组。
 function getMessageFilters() {
   const all = state.currentGroup === 'all' && !selectedCollection;
   return {
@@ -820,13 +735,13 @@ function getViewKey() {
 async function refreshGroupView({ scrollBottom = true, preserveHistory = false } = {}) {
   if (!state.isAuthenticated) return;
   renderMessageFilters();
-  await Promise.all([loadInitialMessages({ scrollBottom, preserveHistory }), loadFavorites()]);
+  await loadInitialMessages({ scrollBottom, preserveHistory });
 }
 
 async function receiveMessage(message, { isLocal = false } = {}) {
   if (!state.messages.some((item) => item.id === message.id) && matchesMessageList(message)) {
     state.messages.push(message);
-    if (state.currentTab === 'messages') state.searchTotal += 1;
+    state.searchTotal += 1;
     appendSingleMessage(message, { isLocal });
     updateSearchResultCount();
   }
@@ -841,18 +756,30 @@ async function receiveMessage(message, { isLocal = false } = {}) {
   }, 250);
 }
 
+async function fetchViewPage(options = {}) {
+  const filters = getMessageFilters();
+  if (state.currentTab !== 'favorites') return fetchMessages({ ...filters, ...options });
+  const page = await fetchMessages({
+    ...filters, ...options, favorites: true, groupId: state.currentGroup, excludeFavorites: false
+  });
+  if (!options.beforeId && filters.groupId === 'ungrouped') {
+    const scope = await fetchMessages({ groupId: 'ungrouped', limit: 1 });
+    page.totalMessages = scope.totalMessages;
+    page.totalFavorites = scope.totalFavorites;
+  }
+  return page;
+}
+
 async function refreshMessageCounts({ updatePagination = false } = {}) {
   const viewKey = getViewKey();
   try {
-    const data = await fetchMessages({ ...getMessageFilters(), limit: 1 });
+    const data = await fetchViewPage({ limit: 1 });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     applyMessageCounts(data);
-    if (state.currentTab === 'messages') {
-      state.searchTotal = data.total;
-      if (updatePagination) {
-        state.hasMoreMessages = state.messagePageCursor !== null && state.messages.length < data.total;
-        renderOlderMessagesControl();
-      }
+    state.searchTotal = data.total;
+    if (updatePagination) {
+      state.hasMoreMessages = state.messagePageCursor !== null && state.messages.length < data.total;
+      renderOlderMessagesControl();
     }
     updateMessageCount();
     updateSearchResultCount();
@@ -873,7 +800,6 @@ function applyMessageCounts(data) {
 function applyClearedMessages(data) {
   const removedIds = new Set(data.ids);
   state.messages = state.messages.filter((message) => !removedIds.has(message.id));
-  state.favorites = state.favorites.filter((message) => !removedIds.has(message.id));
   syncMessageActions();
   state.messagePageCursor = state.messages[0] || null;
   if (!state.messages.length) state.hasMoreMessages = false;
@@ -884,14 +810,36 @@ function applyClearedMessages(data) {
 }
 
 // ========== 数据加载与分页 ==========
+let currentViewKey = null;
+
 async function loadInitialMessages({ scrollBottom = true, preserveHistory = false } = {}) {
   const viewKey = getViewKey();
   checkActionView();
+  if (currentViewKey !== viewKey) {
+    currentViewKey = viewKey;
+    closeActionMenu();
+    groupControls.closeMoveMenu();
+    for (const list of [messagesList, favoritesList]) {
+      revokeBlobUrls(list);
+      list.replaceChildren();
+    }
+    activeList().before(olderMessagesControl);
+    state.messages = [];
+    state.messagePageCursor = null;
+    state.hasMoreMessages = false;
+    state.searchTotal = 0;
+    state.totalMessages = 0;
+    state.totalFavorites = 0;
+    countedGroupId = null;
+    updateSearchResultCount();
+  }
   state.isInitialLoading = true;
-  renderMessages();
+  renderOlderMessagesControl();
+  if (!state.messages.length) renderLoadingState();
+  else updateMessageCount();
 
   try {
-    const data = await fetchMessages(getMessageFilters());
+    const data = await fetchViewPage();
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     const page = data.messages || [];
     if (preserveHistory) {
@@ -901,24 +849,39 @@ async function loadInitialMessages({ scrollBottom = true, preserveHistory = fals
     } else {
       state.messages = page;
     }
-    if (state.currentTab === 'messages') syncMessageActions();
+    syncMessageActions();
     applyMessageCounts(data);
     // 批量移除后首页可能补入更早的消息，游标以合并后的首条为准。
     state.hasMoreMessages = preserveHistory ? state.messages.length < data.total : Boolean(data.hasMore);
-    state.messagePageCursor = state.messages[0] || null;
-    if (state.currentTab === 'messages') state.searchTotal = data.total;
-    updateSearchResultCount();
-
-    renderUploadLimit(data.uploadMaxFileSizeMiB);
-    groupControls.renderExpiry?.(data.expireHours);
-  } catch (error) {
-    console.error('加载消息失败:', error);
-    showToast('加载消息失败');
-  } finally {
-    if (viewKey === getViewKey()) {
-      state.isInitialLoading = false;
-      renderMessages({ scrollBottom });
+    const first = state.messages[0];
+    if (first && first.id === page[0]?.id) {
+      state.messagePageCursor = { id: first.id, timestamp: first.timestamp, resumeId: data.nextId };
+    } else if (!first || first.id !== state.messagePageCursor?.id) {
+      state.messagePageCursor = first || null;
     }
+    state.searchTotal = data.total;
+    updateSearchResultCount();
+    if (state.currentTab === 'messages') {
+      renderUploadLimit(data.uploadMaxFileSizeMiB);
+      groupControls.renderExpiry?.(data.expireHours);
+    }
+    state.isInitialLoading = false;
+    renderMessages({ scrollBottom });
+  } catch (error) {
+    if (!state.isAuthenticated || viewKey !== getViewKey()) return;
+    state.isInitialLoading = false;
+    console.error('加载消息失败:', error);
+    if (state.messages.length) {
+      showToast('刷新失败，请稍后重试');
+    } else {
+      const retry = document.createElement('button');
+      retry.className = 'btn btn-secondary btn-small';
+      retry.textContent = '加载失败，点击重试';
+      retry.addEventListener('click', () => loadInitialMessages());
+      activeList().replaceChildren(retry);
+    }
+    renderOlderMessagesControl();
+    updateMessageCount();
   }
 }
 
@@ -930,27 +893,28 @@ function renderOlderMessagesControl() {
 }
 
 async function loadOlderMessages() {
+  const list = activeList();
   const cursor = state.messagePageCursor;
   if (state.isInitialLoading || state.isLoadingOlder || !state.hasMoreMessages || !cursor) return;
   state.isLoadingOlder = true;
   renderOlderMessagesControl();
 
   const viewKey = getViewKey();
-  const prevScrollHeight = messagesList.scrollHeight;
-  const prevScrollTop = messagesList.scrollTop;
+  const prevScrollHeight = list.scrollHeight;
+  const prevScrollTop = list.scrollTop;
 
   try {
-    const data = await fetchMessages({
-      ...getMessageFilters(),
+    const data = await fetchViewPage({
       before: cursor.timestamp,
-      beforeId: cursor.id
+      beforeId: cursor.id,
+      resumeId: cursor.resumeId
     });
     if (!state.isAuthenticated || viewKey !== getViewKey()) return;
     const existingIds = new Set(state.messages.map((message) => message.id));
     const page = data.messages || [];
     const olderMessages = page.filter((message) => !existingIds.has(message.id));
     state.hasMoreMessages = Boolean(data.hasMore);
-    state.messagePageCursor = page[0] || null;
+    state.messagePageCursor = page.length ? { id: page[0].id, timestamp: page[0].timestamp, resumeId: data.nextId } : null;
 
     if (olderMessages.length > 0) {
       state.messages = [...olderMessages, ...state.messages];
@@ -958,10 +922,10 @@ async function loadOlderMessages() {
       olderMessages.forEach((msg) => {
         fragment.appendChild(createMessageRow(msg));
       });
-      messagesList.insertBefore(fragment, messagesList.firstChild);
+      list.insertBefore(fragment, list.firstChild);
       updateMessageCount();
       // 保持相对视口位置
-      messagesList.scrollTop = prevScrollTop + (messagesList.scrollHeight - prevScrollHeight);
+      list.scrollTop = prevScrollTop + (list.scrollHeight - prevScrollHeight);
     }
   } catch (err) {
     console.error('加载更早消息失败:', err);
@@ -974,9 +938,9 @@ async function loadOlderMessages() {
 
 loadOlderMessagesBtn?.addEventListener('click', loadOlderMessages);
 
-if (messagesList) {
-  messagesList.addEventListener('scroll', () => {
-    if (messagesList.scrollTop <= TOP_LOAD_THRESHOLD && messagesList.scrollHeight > messagesList.clientHeight) {
+for (const list of [messagesList, favoritesList]) {
+  list.addEventListener('scroll', () => {
+    if (list === activeList() && list.scrollTop <= TOP_LOAD_THRESHOLD && list.scrollHeight > list.clientHeight) {
       loadOlderMessages();
     }
   });
@@ -1201,14 +1165,17 @@ async function enqueueFilesForUpload(fileList) {
 
 // ========== 文本发送与输入交互 ==========
 async function handleSendText() {
-  const content = textInput.value.trim();
+  const draft = textInput.value;
+  const content = draft.trim();
   if (!content) return;
 
   sendTextBtn.disabled = true;
   try {
     const res = await sendTextMessage({ content, remark: '', groupId: state.currentGroup === 'all' ? null : state.currentGroup });
-    textInput.value = '';
-    textInput.style.height = 'auto';
+    if (textInput.value === draft) {
+      textInput.value = '';
+      textInput.style.height = 'auto';
+    }
 
     if (res.message) await receiveMessage(res.message, { isLocal: true });
   } catch (err) {
@@ -1409,13 +1376,14 @@ function updateSearchResultCount() {
 }
 
 function matchesMessageList(msg) {
+  if (state.currentTab === 'favorites') return msg.favorite && matchesCurrentSearch(msg);
   const { groupId, excludeFavorites } = getMessageFilters();
   if (excludeFavorites && msg.favorite) return false;
   if (groupId === 'ungrouped' && msg.groupId) return false;
   return matchesCurrentSearch(msg);
 }
 
-// 注意：本函数与服务端 src/storage.js 的 isVideoMessage/matchesKeyword 存在等价实现，修改时需同步
+// 注意：本函数与服务端 src/db/messages.js 的 is_video/has_keyword 存在等价实现，修改时需同步
 function matchesCurrentSearch(msg) {
   if (state.currentGroup !== 'all' && msg.groupId !== state.currentGroup) return false;
   if (messageSource.value === 'self' && msg.collectionSource) return false;
@@ -1501,11 +1469,7 @@ function executeSearch() {
   }
   updateSearchPanelExpansion();
 
-  if (state.currentTab === 'messages') {
-    loadInitialMessages();
-  } else {
-    loadFavorites();
-  }
+  loadInitialMessages();
 }
 
 function handleSearchInput() {
@@ -1798,7 +1762,7 @@ initSocketConnection({
     const groupIds = new Set(data.groups.map((group) => group.id));
     const groupRemoved = state.groups.some((group) => !groupIds.has(group.id));
     groupControls.apply(data.groups, data.counts);
-    for (const message of [...state.messages, ...state.favorites]) {
+    for (const message of state.messages) {
       if (!groupIds.has(message.groupId)) message.groupId = null;
     }
     batchActions.syncGroups();

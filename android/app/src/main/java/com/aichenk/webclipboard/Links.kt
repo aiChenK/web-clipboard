@@ -5,7 +5,8 @@ import org.json.JSONObject
 
 data class LinkPolicy(
     val enabled: Boolean, val passwordRequired: Boolean,
-    val defaultHours: Long, val maxHours: Long, val limits: CollectionLimits?
+    val defaultHours: Long, val maxHours: Long, val limits: CollectionLimits?,
+    val supportsShareToken: Boolean
 )
 
 data class CollectionLimits(val files: Long, val sizeMiB: Long, val singleFileMiB: Long, val active: Int)
@@ -36,7 +37,8 @@ suspend fun ClipboardApi.linkPolicy(receiving: Boolean): LinkPolicy {
             if (receiving) getBoolean("enabled") else !getBoolean("creationDisabled"),
             getBoolean("passwordRequired"), getLong("defaultExpiresHours"), getLong("maxExpiresHours"),
             if (receiving) CollectionLimits(getLong("maxFiles"), getLong("maxSizeMiB"),
-                getLong("uploadMaxFileSizeMiB"), getInt("maxActive")) else null
+                getLong("uploadMaxFileSizeMiB"), getInt("maxActive")) else null,
+            optBoolean("supportsShareToken", false)
         )
     }
 }

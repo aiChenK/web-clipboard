@@ -15,11 +15,10 @@ const shareRemarkText = document.getElementById('share-remark-text');
 const toastEl = document.getElementById('toast');
 
 let shareId = null;
-let verifiedPassword = null;
+let shareToken = null;
 
-// 分享密码统一经 header 传递，避免进入 URL 与访问日志（服务端兼容 query 通道）
 function shareAuthHeaders() {
-  return verifiedPassword ? { 'x-share-password': verifiedPassword } : {};
+  return shareToken ? { 'x-share-token': shareToken } : {};
 }
 
 function showToast(message) {
@@ -104,7 +103,7 @@ function renderMessage(msg) {
       if (img.src) openImageViewer({ thumbnail: img.src });
     });
 
-    fetch(shareImageUrl, { headers: shareAuthHeaders() })
+    fetch(shareImageUrl, { headers: shareAuthHeaders(), cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) throw new Error(`图片加载失败: ${res.status}`);
         const blob = await res.blob();
@@ -148,6 +147,14 @@ function renderMessage(msg) {
       try {
         const downloadUrl = `/api/share/${shareId}/file/browser`;
         const res = await fetch(downloadUrl, { method: 'POST', headers: shareAuthHeaders() });
+        if (res.status === 401) {
+          shareToken = null;
+          shareContent.classList.add('hidden');
+          sharePasswordSection.classList.remove('hidden');
+          sharePasswordInput.focus();
+          showToast('下载前请重新验证分享密码');
+          return;
+        }
         if (!res.ok) throw new Error(`下载失败: ${res.status}`);
 
         const link = document.createElement('a');
@@ -212,7 +219,6 @@ async function loadShare() {
 
 async function loadShareContent() {
   try {
-    // 密码经 header 传递（兼容服务端 query 通道，见 shareAuthHeaders 注释）
     const url = `/api/share/${shareId}/content`;
 
     const response = await fetch(url, { headers: shareAuthHeaders() });
@@ -275,7 +281,8 @@ async function verifyPassword() {
       return;
     }
 
-    verifiedPassword = password;
+    shareToken = data.token;
+    sharePasswordInput.value = '';
     sharePasswordError.classList.add('hidden');
     await loadShareContent();
   } catch (error) {

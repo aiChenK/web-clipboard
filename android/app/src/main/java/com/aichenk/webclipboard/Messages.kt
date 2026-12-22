@@ -36,7 +36,8 @@ data class Message(
     val favorite: Boolean,
     val remark: String,
     val origin: Origin?,
-    val content: Content
+    val content: Content,
+    val resumeId: String? = null
 )
 
 sealed interface Content {

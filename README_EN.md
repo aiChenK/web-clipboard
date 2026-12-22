@@ -18,6 +18,8 @@ A self-hosted clipboard that syncs text, images, and files across browsers and A
 
 ## Quick start
 
+> **Before upgrading from 1.x to 2.0, stop the server and back up all data and attachments.** The automatic backup during migration to SQLite excludes attachments. Rolling back to 1.x requires the full pre-upgrade backup and discards changes made since then. See the [upgrade, backup and rollback guide](./docs/upgrade/README_EN.md).
+
 ### Docker (recommended)
 
 This example uses a single password. Replace `change-me` before starting the container, then open <http://localhost:3000>.
@@ -32,10 +34,10 @@ docker run -d \
 ```
 
 - **Password-free access** — In single-user mode, omit `-e ACCESS_PASSWORD='change-me'`. Anyone who can reach the main page can view and manage its contents.
-- **Multiple users** — Replace the password option with `-e ACCESS_PASSWORDS='alice:password1,bob:password2'` and change the example passwords. Accounts are imported only if `users.json` is missing. If you have single-user data, read the [migration instructions](#migrate-from-single-user-to-multi-user-mode) first.
+- **Multiple users** — Replace the password option with `-e ACCESS_PASSWORDS='alice:password1,bob:password2'` and change the example passwords. Accounts are imported only if the account table has never been initialized. If you have single-user data, read the [migration instructions](#migrate-from-single-user-to-multi-user-mode) first.
 - **Admin console** — Add `-e ADMIN_PASSWORD='admin-change-me'` and change the admin password to enable `/admin`.
 
-The container stores data in the volume mounted at `/app/data`. Docker checks `GET /api/health` on the configured `PORT` without signing in.
+The container stores data in the volume mounted at `/app/data`. The server starts listening after initial migration and startup cleanup finish. Wait for `GET /api/health` to return 200 before routing traffic to the server. Configure the container to restart automatically if the database worker stops unexpectedly and the server exits with a nonzero status.
 
 ### Docker Compose
 
@@ -59,57 +61,40 @@ volumes:
 
 ### Deploy and update with PM2
 
-Install Node.js 22, npm, and PM2 on the server. Clone the project and run `npm ci --omit=dev` from the project root. The web client needs no build step.
+Install Node.js 22.16+ (22.x) or 24+, npm, and PM2. **Only one process may write to a given data directory.**
 
-Create a `.env` file with permissions set to `600`. Configure the port and passwords using the [environment variables](#environment-variables). Quote passwords containing `#`. **Only one process may write to a given data directory.**
-
-<details>
-<summary>Migrate existing data before switching from Docker to PM2</summary>
-
-Keep your existing passwords and host port. For example, set `PORT=8080` for a previous mapping of `8080:3000`. Run `docker stop web-clipboard`, make sure the old container will stay stopped, and back up the data.
-
-- **Bind mount** — Set `STORAGE_ROOT` to the absolute path of the original directory on the host.
-- **Named volume** — Run the following command from the project root to copy the data into a new directory and keep the original volume. Adjust the container name and paths as needed.
+Clone the project and create a `.env` file in the project root with permissions set to `600`. Set the port and passwords using the [environment variables](#environment-variables). Quote passwords containing `#`.
 
 ```bash
-mkdir data && docker cp web-clipboard:/app/data/. ./data/
-```
-
-Check that the PM2 user can read and write the data directory. If `users.json` already exists, you can skip importing accounts.
-
-</details>
-
-Run this command to start the service and repeat it after changing the code or `.env`. If dependencies changed, run `npm ci --omit=dev` first.
-
-```bash
+npm ci --omit=dev
 pm2 startOrRestart ecosystem.config.cjs --update-env
 ```
 
-Check `pm2 logs web-clipboard`, `/api/health`, sign-in, and message history. Once everything works, run `pm2 save`. To start on boot, follow the instructions from `pm2 startup`.
+After updating the code or editing `.env`, rerun the second command. If dependencies changed, rerun both commands.
 
 ### Run locally
 
-With Node.js 22, run `npm ci` and `npm start` from the project root, then open <http://localhost:3000>. The default setup requires no password.
+With Node.js 22.16+ (22.x) or 24+, run `npm ci` and `npm start` from the project root, then open <http://localhost:3000>. The default setup requires no password.
 
 ### Connect the Android app
 
-Android 9 and later can use the same server as the web client. [Download the signed APK](https://github.com/aiChenK/web-clipboard/releases/latest/download/web-clipboard.apk) and install it.
+On Android 9 or later, [download and install the signed APK](https://github.com/aiChenK/web-clipboard/releases/latest/download/web-clipboard.apk). Enter a server URL your phone can reach. The app defaults to HTTPS and does not follow HTTP redirects, so use the final URL.
 
-1. Enter a server address your phone can reach and tap **Check server** (检测服务器). The app defaults to HTTPS and does not follow HTTP redirects. Enter the final URL.
-2. Sign in if prompted, load the groups, choose a default group for shares from other apps, and save. Switching groups on the home screen leaves this setting unchanged. If the default group is deleted, choose a new one.
-
-See the [Android guide](./android/README.md) (in Chinese) for usage instructions, debug downloads, and local builds.
+See the [Android guide](./android/README.md) (in Chinese) for setup and usage instructions.
 
 ## Environment variables
 
 | Variable | Description | Default |
 |---|---|---|
 | `PORT` | Service port | `3000` |
+| `IMPORT_PRE_1_8_USERS` | Set to `1` only when upgrading from a pre-1.8 multi-user installation without an account file. Keep the original `ACCESS_PASSWORDS` | Empty |
 | `STORAGE_ROOT` | Data directory | `./data` |
+| `UPLOAD_ROOT` | Single-user attachment directory | `<STORAGE_ROOT>/uploads` |
+| `USERS_FILE` | Legacy account file used only for the initial import | `<STORAGE_ROOT>/users.json` |
 | `SOCKET_ALLOWED_ORIGINS` | Browser socket connections default to the same origin. Separate additional origins, such as `https://app.example.com:8443`, with commas | Empty |
 | `ACCESS_PASSWORD` | Single-user password. Leave empty for password-free access | Empty |
-| `ACCESS_PASSWORDS` | Initial accounts in `userId:password,...` format. Imported once, only if `users.json` is missing | Empty |
-| `ADMIN_PASSWORD` | Separate admin password. If unset, `/admin` and `/api/admin/*` return 404 | Empty |
+| `ACCESS_PASSWORDS` | Initial accounts in `userId:password,...` format. Imported once, only if the account table has never been initialized | Empty |
+| `ADMIN_PASSWORD` | Separate admin password. If unset, `/admin` returns 404 | Empty |
 | `MIGRATE_DEFAULT_USER` | Account that receives existing single-user data at startup | Empty |
 | `EXPIRE_HOURS` | Message retention period in hours | `168` |
 | `SHARE_MAX_EXPIRE_HOURS` | Maximum share and collection link lifetime in hours | `168` |
@@ -120,67 +105,78 @@ See the [Android guide](./android/README.md) (in Chinese) for usage instructions
 
 Saved [site-wide settings](#site-wide-settings) take precedence over the corresponding environment variables.
 
+## Reverse proxy
+
+The server trusts one proxy hop. HTTP and HTTPS reverse proxies require no extra application environment variables. Preserve the external `Host`, including any non-default port. Overwrite `X-Forwarded-Proto` with the public request scheme and `X-Forwarded-For` with the client IP. Forward WebSocket upgrade requests.
+
+For Nginx, use `proxy_set_header Host $http_host;` in `location /`. For example, if users visit `https://clip.example.com:3300` and the proxy drops `:3300`, browser sign-in and real-time connections fail the same-origin check.
+
+When deploying behind a proxy, restrict access to the backend port to the proxy so clients cannot connect directly and spoof their IP address. Sign-in, API calls, attachment access and socket handshakes share a limit of five failed account password checks per source IP per minute.
+
 ## Users and administration
 
 ### Run modes
 
-Paths below are relative to `STORAGE_ROOT`. The number of accounts in `users.json` determines the mode.
+- **Single user** — With no accounts, everyone shares one clipboard. Set `ACCESS_PASSWORD` to require sign-in or leave it empty for password-free access.
+- **Multiple users** — As long as at least one account exists, even if disabled, sign-in requires a username and password. Each account has its own messages and attachments.
 
-- **Single user** — With no accounts, `ACCESS_PASSWORD` determines whether sign-in is required. Messages and attachments are stored in `messages.json` and `uploads/`.
-- **Multiple users** — With at least one account, sign in with a username and password. Each account has its own `messages.json` and `uploads/` under `users/<userId>/`. Changing `ACCESS_PASSWORDS` has no effect once the user file exists.
+Usernames must be 1–32 characters long and may contain only English letters, digits, underscores, and hyphens. The server converts letters to lowercase. You cannot rename an account after creation.
 
-Usernames are converted to lowercase, must match `^[a-z0-9_-]{1,32}$`, and cannot be changed later. The server hashes each account password with scrypt and a unique salt. The user file has permissions `0600`.
+`ACCESS_PASSWORDS` is for the initial account import only. Restarting the server will not import accounts again, even if the legacy account file was empty or you deleted the last account.
 
 ### Admin console
 
-Set `ADMIN_PASSWORD` and open `/admin` to add, remove, enable, or disable accounts, reset passwords, inspect storage usage and service status, and edit site-wide settings. The admin API uses a separate `x-admin-password` header.
+Set `ADMIN_PASSWORD` and open `/admin` to manage accounts, reset passwords, check attachment usage and service status, and edit site-wide settings.
 
-Resetting a password, disabling an account, or deleting it immediately disconnects that user. Disabling an account also closes its collection links. When deleting an account, you can also remove its data. Deleting the last account restores single-user mode, leaving the main page open to anyone if `ACCESS_PASSWORD` is unset.
+- Resetting a password, disabling an account, or deleting it immediately signs that user out of all browsers and disconnects their real-time connections. Disabling an account also closes its collection links.
+- When deleting an account, you can also delete its data. If you keep the data, a new account with the same username will inherit it.
+- Deleting the last account restores single-user mode. If `ACCESS_PASSWORD` is unset, anyone who can reach the main page can view and manage its contents.
 
-**Switching between single-user and multi-user modes clears all share links, collection links, collection history, and usage totals.**
+**Switching between single-user and multi-user modes ends all web sessions and clears all share links, collection links, collection history, and usage totals.**
 
 ### Site-wide settings
 
-Changes saved in `/admin` take effect without a restart. At startup, the server checks **`<STORAGE_ROOT>/settings.json` → corresponding environment variable → built-in default** for each setting. Saving writes the entire form, so later changes to environment variables alone cannot override saved values.
+Changes saved in `/admin` take effect without a restart. The server uses the saved value first, then the corresponding [environment variable](#environment-variables), then the built-in default. Enter whole numbers for all numeric settings.
 
-| Setting | Built-in default | Allowed values | When it takes effect after saving | Environment variable |
-|---|---|---|---|---|
-| Message retention | 168 hours (7 days) | Positive integer in hours | At the next expiration check, every 5 minutes while running | `EXPIRE_HOURS` |
-| Default share lifetime | 168 hours, capped at the maximum | 1 hour up to the maximum | Default for the next share | — |
-| Maximum share and collection lifetime | 168 hours | Whole hours, at least the default share lifetime | Applies to new share and collection links | `SHARE_MAX_EXPIRE_HOURS` |
-| Text message length limit | 100,000 characters | Positive integer in characters | Server checks the next text submission | `TEXT_MESSAGE_MAX_LENGTH` |
-| Single-file upload limit | 100 MiB | At least 1 MiB | Next upload on the main page or via a collection link. The main page shows the new limit immediately | — |
-| Disable new shares | Off | On or off | Immediately hides the share action and blocks creation requests | — |
-| Require a share password | Off | On or off | Immediately requires a password for new shares | — |
-| Allow file collection | On | On or off | Turning this off immediately blocks new links and submissions and closes active links. Turning it back on leaves those links closed | — |
-| Require a collection password | Off | On or off | Applies to new and recreated collection links | — |
-| Items per collection link | 50 items | Positive integer | Can be lowered when creating or recreating a link. Each text message, image, or file counts as one item | — |
-| Total size per collection link | 500 MiB | At least 1 MiB | Can be lowered when creating or recreating a link. Counts UTF-8 text bytes and original file sizes | — |
-| Message page size | 30 messages | 1–100 messages | Next load of the first page, search results, or older messages | `MESSAGE_PAGE_SIZE` |
-| Initial WebSocket sync | 20 messages | 1–100 messages | Next connection in single-user mode or next join of the user's room in multi-user mode | `SOCKET_SYNC_LIMIT` |
-| Orphan file cleanup interval | 30 minutes | 1–35,791 minutes | Changing the interval restarts the timer from the time of the save | `FILE_CLEANUP_INTERVAL_MINUTES` |
+| Setting | Built-in default | Allowed values |
+|---|---|---|
+| Message retention | 168 hours (7 days) | At least 1 hour |
+| Default share lifetime | 168 hours, capped at the maximum | 1 hour up to the maximum |
+| Maximum share and collection lifetime | 168 hours | At least the default share lifetime |
+| Text message length limit | 100,000 characters | At least 1 character |
+| Single-file upload limit | 100 MiB | At least 1 MiB |
+| Disable new shares | Off | On or off |
+| Require a share password | Off | On or off |
+| Allow file collection | On | On or off |
+| Require a collection password | Off | On or off |
+| Items per collection link | 50 items | At least 1 item |
+| Total size per collection link | 500 MiB | At least 1 MiB |
+| Message page size | 30 messages | 1–100 messages |
+| Initial WebSocket sync | 20 messages | 1–100 messages |
+| Orphan file cleanup interval | 30 minutes | 1–35,791 minutes |
 
-- Enter whole numbers up to `9007199254740991`. Sizes must also fit this limit after conversion to bytes. The web input field still allows at most `100000` characters.
-- To upload a 1 GiB file, set the single-file limit to `1024`. Collection links also enforce their remaining quota. Allow enough space at the reverse proxy for the entire request, including the original, thumbnail, and form fields.
-- Shortening retention requires confirmation. The next cleanup deletes expired messages, attachments, and shares only if the messages are neither favorites nor protected by a group.
-- If both share switches are on, disabling new shares takes precedence. Existing shares keep their original expiration times and passwords.
+- **Expiration** — The server checks every 5 minutes. Shortening retention requires confirmation. The next cleanup deletes overdue messages unless they're favorites or belong to a protected group. It also removes their attachments and revokes their share links.
+- **Sharing and collection** — Changes to lifetimes and password requirements apply only to new or recreated links. Disabling new shares leaves existing shares accessible. **Turning off file collection immediately closes all active collection links. Turning it back on does not restore them.**
+- **Text and uploads** — The web input field accepts up to 100,000 characters. The single-file limit applies to both the main page and collection links. Collection links also enforce their remaining quota. Allow enough space at the reverse proxy for the original file, thumbnail, and form fields.
+- **When changes apply** — Page size changes apply the next time messages load. The initial sync count changes on the next real-time connection. Orphan file cleanup uses the new interval as soon as you save it.
 
 ### Migrate from single-user to multi-user mode
 
-**Back up your data and check that the target account's directory has no `messages.json`.** If the target file exists and is nonempty, the server skips migration and deletes the original single-user `messages.json`.
+**Back up your data and choose an empty account.** If the target account already has activity, messages, groups, collection records, or attachments, the server skips the transfer and keeps the original data.
 
 - **Admin console** — When creating the first account in `/admin`, select the option to migrate existing single-user data.
-- **Environment variables** — Keep the original data directory and specify the target account at startup. For example, when importing `alice` for the first time, replace the single-user password option in the Docker example with `-e ACCESS_PASSWORDS='alice:password1' -e MIGRATE_DEFAULT_USER=alice` and change the example password.
+- **Environment variables** — Keep the original data directory and set `MIGRATE_DEFAULT_USER` to the target username at startup. For example, to import `alice` for the first time, set `ACCESS_PASSWORDS=alice:password1` and `MIGRATE_DEFAULT_USER=alice`. Replace the example password.
 
-Migration moves the original `messages.json` and `uploads/` into the target account's directory. Without migration, the original data stays on disk and is ignored in multi-user mode.
+After the transfer, the target account owns the messages, groups, and related attachments. Unset `MIGRATE_DEFAULT_USER` once the transfer succeeds. Without a transfer, single-user history remains separate.
 
 ## Usage
 
 ### Messages and groups
 
-- **Web sign-in** — Choose a session duration from 10 minutes to 30 days (default 30 days). Refreshing the page does not extend the session. Sign in again after a server restart or container replacement.
+- **Web sign-in** — By default, you stay signed in until you go 180 days without using the app. On a shared device, choose a fixed duration of 10 minutes to 30 days. Fixed sessions expire on schedule even if you're active. Unexpired sessions survive server restarts and container replacements if you keep the browser cookie and reuse the same database.
+- **History and favorites** — Favorites load on demand. Use the control at the top of either list to load older items. If switching groups fails, select Retry. You can edit your next draft while sending a message.
 - **Shortcuts** — Press `Ctrl/Cmd + V` to paste text or screenshots and Enter to send text. Select at least two images and no other message types to stitch them locally in the browser. Copy or download the PNG without changing the originals.
-- **Filters** — In All Messages, hide favorites, grouped messages, or both. The browser remembers these choices per account. Filtering by source disables Clear Unfavorited.
+- **Filters** — In All Messages, hide favorites, grouped messages, or both. Filtering by source disables Clear Unfavorited.
 - **Groups** — Each account can have up to 5 groups, and each message can belong to at most one. Messages sent within a group go into that group. Those sent from All Messages stay ungrouped. Deleting a group moves its messages to Ungrouped and closes its collection links.
 - **Automatic expiration** — Favorites and messages in groups marked Never expire are protected independently. Once both protections are gone, the original send time determines expiration. The next cleanup removes overdue messages.
 - **Clear unfavorited** — On All Messages and Favorites, this covers all groups and ungrouped messages by default. With Hide grouped enabled, both views clear only ungrouped, unfavorited messages. Within a group, only that group's unfavorited messages are cleared. Keywords, type filters, and group expiration protection do not change the scope.
@@ -190,6 +186,8 @@ Migration moves the original `messages.json` and `uploads/` into the target acco
 
 Select **Share** (分享) on a message to set the link lifetime and password. Copy or revoke links in **My Shares** (我的分享). Sharing a collected message keeps its submission source private.
 
+Share passwords support Unicode, including emoji. After verification, the page uses a 30-minute token scoped to that share. Expiration or revocation stops further access. Downloads require verification again after a server restart or token expiry.
+
 #### Collect files
 
 1. Select **Collect Files** (收文件), then choose a destination group, lifetime, and limits. Links default to 24 hours, capped at the site maximum. Each account can have 10 active links. Single-user mode shares those 10 slots.
@@ -197,17 +195,13 @@ Select **Share** (分享) on a message to set the link lifetime and password. Co
 3. In **My Shares → Collected Files** (我收取的), check usage, close links, or recreate them. **View Content** (查看内容) shows the remaining messages for that link, including hidden favorites and grouped messages. You can select multiple messages to delete.
 4. Records remain for 7 days after a link ends. Removing a record clears its usage totals and keeps the received messages.
 
+When creating or recreating a link, you can set quotas below the site-wide limits. Each text message, image, or file counts as one item. The total size includes UTF-8 text bytes and original file sizes.
+
 ### Important notes
 
 - Anyone with an unprotected share link can open it. Use a unique password and a short lifetime, and revoke links you no longer need.
 - Shares do not record visitor identities. Recipients can copy, download, or forward content. Avoid sharing sensitive information.
 - **A collection password protects only the submission page.** Anyone who can open a password-free main page can view and manage the content received.
-
-### Third-party clients
-
-- `GET /api/auth/status` returns `mode` and `requirePassword`. A valid multi-user session also returns the current account's `userId` and `displayName`. The response never includes a user list.
-- `POST /api/messages` accepts only text messages with `type: "text"`. The JSON body limit is 10 MiB.
-- `POST /api/messages/upload` accepts `multipart/form-data`. Send the original in `file` and set `type` to `image` or `file`. Images may include a `thumbnail`. On password-protected sites, include the `x-access-password` header. Multi-user mode also requires `x-user-id`.
 
 ## Changelog
 

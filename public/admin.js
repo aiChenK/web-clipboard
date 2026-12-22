@@ -218,9 +218,9 @@
     statUsers.textContent = `${status.userCount}（启用 ${status.enabledUserCount}）`;
     statShares.textContent = String(status.shareCount);
     statExpire.textContent = `${status.expireHours} 小时`;
-    statUsersFile.textContent = status.usersFile || '-';
+    statUsersFile.textContent = status.databaseFile || status.usersFile || '-';
     statStorage.textContent = status.storageRoot || '-';
-    statUsersFile.title = status.usersFile || '';
+    statUsersFile.title = status.databaseFile || status.usersFile || '';
     statStorage.title = status.storageRoot || '';
   }
 
@@ -286,7 +286,6 @@
         const nameLine = user.displayName
           ? `<div class="user-name">${escapeHtml(user.displayName)}</div>`
           : '';
-        const dataHint = user.hasDataDir ? '' : '<span class="muted"> · 无目录</span>';
 
         return `
           <tr>
@@ -297,7 +296,7 @@
             <td>${statusBadge}</td>
             <td class="num">${user.messageCount}</td>
             <td class="num col-favorite">${user.favoriteCount}</td>
-            <td class="num col-storage">${formatBytes(user.storageBytes)}${dataHint}</td>
+            <td class="num col-storage">${formatBytes(user.storageBytes)}</td>
             <td class="col-activity">${formatTime(user.lastActivity || user.createdAt)}</td>
             <td class="cell-actions">
               <div class="row-actions">
@@ -344,6 +343,8 @@
 
       const notes = [];
       if (result.migrated) notes.push('单用户数据已迁移');
+      else if (payload.migrateLegacy) notes.push('单用户数据未转交，请检查目标账号和服务日志');
+      if (result.cleanupPending) notes.push('原附件待清理，请核对挂载和权限后重启服务');
       if (result.modeChanged) notes.push('已切换到多用户模式');
       if (result.sharesCleared) notes.push('分享数据已清理');
 
@@ -389,7 +390,7 @@
     // 删除最后一个用户会让系统退回单用户模式，必须提前说明后果
     pendingDeleteIsLast = currentUsers.length <= 1;
     if (pendingDeleteIsLast) {
-      deleteWarning.textContent = '这是最后一个用户。删除后系统将退回单用户模式，所有分享链接会被清理，该用户的数据目录会保留（可勾选一并清除）。';
+      deleteWarning.textContent = '这是最后一个用户。删除后系统将退回单用户模式，全站分享、收文件链接、历史与累计用量将被清理。';
       deleteWarning.classList.remove('hidden');
     } else {
       deleteWarning.textContent = '';
@@ -416,6 +417,7 @@
 
       const notes = ['用户已删除'];
       if (result.purged) notes.push('数据已清除');
+      else if (deletePurge.checked) notes.push('附件未清除，请检查服务日志');
       if (result.sharesDeleted) notes.push(`清理 ${result.sharesDeleted} 个分享`);
       if (result.modeChanged) notes.push('已退回单用户模式');
 

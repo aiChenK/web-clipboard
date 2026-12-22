@@ -1,16 +1,15 @@
 const express = require('express');
 const { randomUUID } = require('crypto');
 const { requireAuth } = require('../middleware/auth');
-const { getUserState, queuePersist } = require('../storage');
-const { closeCollections } = require('../collection');
-const { MAX_GROUPS, getMessageCounts, validateGroupName } = require('../groups');
+const { getUserStorage, queueWrite } = require('../storage');
+const { MAX_GROUPS, validateGroupName } = require('../groups');
 
 const router = express.Router();
 router.use(requireAuth);
 
-router.get('/', (req, res) => {
-  const state = getUserState(req.userId);
-  res.json({ groups: state.groups, counts: getMessageCounts(state), maxGroups: MAX_GROUPS });
+router.get('/', async (req, res) => {
+  const summary = await getUserStorage(req.userId).groupSummary();
+  res.json({ ...summary, maxGroups: MAX_GROUPS });
 });
 
 router.post('/', (req, res) => updateGroups(req, res, ({ groups }) => {
@@ -63,26 +62,11 @@ router.delete('/:id', (req, res) => updateGroups(req, res, ({ groups }) => {
 
 function updateGroups(req, res, buildUpdate) {
   const { userId } = req;
-  return queuePersist(userId, async (persist, state) => {
-    const { group, groups, removedGroupId, error, status = 400 } = buildUpdate(state);
+  const storage = getUserStorage(userId);
+  return queueWrite(async () => {
+    const { group, groups, removedGroupId, error, status = 400 } = buildUpdate({ groups: await storage.groups() });
     if (error) return res.status(status).json({ error });
-
-    const ungroup = (message) => message.groupId === removedGroupId ? { ...message, groupId: null } : message;
-    const messages = removedGroupId ? state.messages.map(ungroup) : state.messages;
-    try {
-      await persist({ ...state, groups, messages });
-    } catch (error) {
-      console.error('持久化分组失败:', error);
-      return res.status(500).json({ error: '分组设置写入失败，请重试' });
-    }
-
-    state.groups = groups;
-    // 落盘期间仍可收到消息，提交时要保留这些更新。
-    if (removedGroupId) {
-      state.messages = state.messages.map(ungroup);
-      await closeCollections('group', (record) => record.userId === userId && record.groupId === removedGroupId);
-    }
-    const counts = getMessageCounts(state);
+    const counts = await storage.updateGroups(groups, removedGroupId);
     req.app.get('io').broadcastGroups(userId, { groups, counts });
     return res.json({ success: true, group, groups, counts });
   });

@@ -3,46 +3,36 @@ const { BYTES_PER_MIB } = require('../config');
 const { getSettings } = require('../settings');
 const { getUser, isMultiUserMode } = require('../users');
 const { requireAuth, matchesUser } = require('../middleware/auth');
-const { getUserState, getMessagesPage, schedulePersist, filterMessages } = require('../storage');
+const { getUserStorage } = require('../storage');
 const { uploadFields, saveUpload, discardUpload, resolveUploadAbsolute, deleteMessageFiles } = require('../upload');
 const { readMessageFilters, toPublicMessage, validateTextContent } = require('../message');
 const { createMessageId, normalizeImageIncomingContent, decodeDataUrl } = require('../utils');
-const { deleteSharesByMessageId, deleteSharesByMessageIds } = require('../share');
 const { issueDownloadTicket, requireDownloadTicket, sendDownload } = require('../download');
 
-const { getMessageCounts, parseGroupId, validateGroup } = require('../groups');
+const { parseGroupId, validateGroup } = require('../groups');
 
 const router = express.Router();
 
 // 获取消息列表（支持关键词搜索与分类筛选）
-router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, (req, res) => {
+router.get('/', requireAuth, validateGroup('query', true), readMessageFilters, async (req, res) => {
   const userId = req.userId;
-  const before = Number(req.query.before);
-  const beforeId = typeof req.query.beforeId === 'string' ? req.query.beforeId : undefined;
-  const limit = Number(req.query.limit);
   const excludeFavorites = req.query.excludeFavorites === 'true';
-  const page = getMessagesPage({ before, beforeId, limit, userId, ...req.filters, excludeFavorites });
+  const page = await getUserStorage(userId).page({ ...req.pagination, ...req.filters, excludeFavorites });
 
-  const state = getUserState(userId);
-  const scopedMessages = filterMessages(state.messages, { groupId: req.groupId });
-  const counts = getMessageCounts(state);
-
+  const { counts } = page;
   const { expireHours, uploadMaxFileSizeMiB } = getSettings();
   res.json({
     ...page,
     messages: page.messages.map((msg) => toPublicMessage(msg, userId)),
-    counts,
     allMessagesTotal: counts.messages,
     allFavoritesTotal: counts.favorites,
-    totalMessages: scopedMessages.length,
-    totalFavorites: scopedMessages.filter((msg) => msg.favorite).length,
     expireHours,
     uploadMaxFileSizeMiB
   });
 });
 
 // 创建文本消息
-router.post('/', requireAuth, validateGroup('body'), (req, res) => {
+router.post('/', requireAuth, validateGroup('body'), async (req, res) => {
   const { type, content, remark: incomingRemark } = req.body || {};
 
   if (!type || !content) {
@@ -55,7 +45,6 @@ router.post('/', requireAuth, validateGroup('body'), (req, res) => {
   if (invalid) return res.status(invalid.status).json({ error: invalid.error });
 
   const { userId } = req;
-  const state = getUserState(userId);
   const remark = typeof incomingRemark === 'string' ? incomingRemark.trim().slice(0, 500) : '';
 
   const message = {
@@ -67,9 +56,7 @@ router.post('/', requireAuth, validateGroup('body'), (req, res) => {
     timestamp: Date.now()
   };
 
-  state.messages.push(message);
-  state.lastActivity = message.timestamp;
-  schedulePersist(userId);
+  await getUserStorage(userId).insert(message);
 
   const publicMessage = toPublicMessage(message, userId);
 
@@ -104,10 +91,9 @@ router.post('/upload', requireAuth, (req, res, next) => {
   }
 
   const { userId } = req;
-  const state = getUserState(userId);
   let groupId;
   try {
-    groupId = parseGroupId(req.body.groupId, state.groups);
+    groupId = parseGroupId(req.body.groupId);
   } catch (error) {
     await discardUpload(req.files);
     return res.status(400).json({ error: error.message });
@@ -125,9 +111,12 @@ router.post('/upload', requireAuth, (req, res, next) => {
 
   const remark = typeof req.body.remark === 'string' ? req.body.remark.trim().slice(0, 500) : '';
   const message = { id, type, content, groupId, remark, timestamp: Date.now() };
-  state.messages.push(message);
-  state.lastActivity = message.timestamp;
-  schedulePersist(userId);
+  try {
+    await getUserStorage(userId).insert(message);
+  } catch (error) {
+    await discardUpload(req.files);
+    throw error;
+  }
 
   const publicMessage = toPublicMessage(message, userId);
   req.app.get('io').broadcastMessage(userId, publicMessage, req.get('x-client-id') || null);
@@ -137,9 +126,8 @@ router.post('/upload', requireAuth, (req, res, next) => {
 // 获取原图（二进制流式返回，消除 Base64 内存尖峰与 OOM 风险）
 router.get('/:id/image-original', requireAuth, async (req, res) => {
   const userId = req.userId;
-  const state = getUserState(userId);
   const { id } = req.params;
-  const message = state.messages.find((item) => item.id === id);
+  const message = await getUserStorage(userId).message(id);
   if (!message) {
     return res.status(404).json({ error: '消息不存在' });
   }
@@ -193,11 +181,10 @@ router.route('/:id/file-download/browser')
   .post(requireAuth, downloadMessageFile)
   .get(requireDownloadTicket(getFileDownloadAccessVersion), downloadMessageFile);
 
-function downloadMessageFile(req, res) {
+async function downloadMessageFile(req, res) {
   const userId = req.downloadTicket ? req.downloadTicket.userId : req.userId;
-  const state = getUserState(userId);
   const { id } = req.params;
-  const message = state.messages.find((item) => item.id === id);
+  const message = await getUserStorage(userId).message(id);
   if (!message) {
     return res.status(404).json({ error: '消息不存在' });
   }
@@ -242,104 +229,43 @@ router.post('/batch', requireAuth, async (req, res) => {
     return res.status(400).json({ error: '请选择有效的消息' });
   }
   const userId = req.userId;
-  const state = getUserState(userId);
-  if (action === 'move' && groupId !== null && !state.groups.some((group) => group.id === groupId)) {
-    return res.status(400).json({ error: '请选择有效分组或未分组' });
-  }
-
-  const selected = new Set(ids);
-  const messages = state.messages.filter((message) => selected.has(message.id));
-  if (messages.length !== selected.size) {
-    return res.status(409).json({ error: '所选消息已变化，请刷新后重试' });
-  }
-
-  let result;
-  if (action === 'delete') {
-    state.messages = state.messages.filter((message) => !selected.has(message.id));
-    state.lastActivity = Date.now();
-    result = { action, ids: [...selected] };
-  } else {
-    const changed = [];
-    for (const message of messages) {
-      if (action === 'move') {
-        if (message.groupId === groupId) continue;
-        message.groupId = groupId;
-      } else {
-        const favorite = action === 'favorite';
-        if (Boolean(message.favorite) === favorite) continue;
-        message.favorite = favorite;
-      }
-      changed.push(toPublicMessage(message, userId));
-    }
-    result = { action, messages: changed };
-    if (!changed.length) return res.json(result);
-  }
-
-  schedulePersist(userId);
+  const change = await getUserStorage(userId).batch(action, ids, groupId);
+  if (change.error) return res.status(change.status).json({ error: change.error });
+  const result = action === 'delete'
+    ? { action, ids: change.ids }
+    : { action, messages: change.messages.map((item) => toPublicMessage(item, userId)) };
+  if (result.messages?.length === 0) return res.json(result);
   req.app.get('io').broadcastBatch(userId, result, req.get('x-source-socket-id'));
-  if (action === 'delete') {
-    await deleteSharesByMessageIds(selected, userId);
-    for (const message of messages) await deleteMessageFiles(message, userId);
+  if (change.removed) {
+    for (const message of change.removed) await deleteMessageFiles(message, userId);
   }
   res.json(result);
 });
 
 // 删除消息
 router.delete('/:id', requireAuth, async (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
+  const { userId } = req;
   const { id } = req.params;
-
-  const index = state.messages.findIndex((item) => item.id === id);
-  if (index === -1) {
-    return res.status(404).json({ error: '消息不存在' });
-  }
-
-  const [removed] = state.messages.splice(index, 1);
-  state.lastActivity = Date.now();
-  schedulePersist(userId);
-
-  await deleteMessageFiles(removed, userId);
-
-  // 删除该消息相关的所有分享
-  await deleteSharesByMessageId(id, userId);
-
+  const removed = await getUserStorage(userId).remove(id);
+  if (!removed) return res.status(404).json({ error: '消息不存在' });
   req.app.get('io').broadcastDelete(userId, id);
-
+  await deleteMessageFiles(removed, userId);
   return res.json({ success: true });
 });
 
 // 清空消息
 router.post('/clear', requireAuth, validateGroup('body', true), async (req, res) => {
-  const userId = req.userId;
-  const state = getUserState(userId);
-
-  const scopedMessages = filterMessages(state.messages, { groupId: req.groupId });
-  const favoriteCount = scopedMessages.filter((msg) => msg.favorite).length;
-  const removedMessages = scopedMessages.filter((msg) => !msg.favorite);
-  const removedIds = new Set(removedMessages.map((msg) => msg.id));
-
-  state.messages = state.messages.filter((msg) => !removedIds.has(msg.id));
-  state.lastActivity = Date.now();
-  schedulePersist(userId);
-
-  await Promise.allSettled(removedMessages.map((msg) => deleteMessageFiles(msg, userId)));
-
-  // 删除被清空消息的所有相关分享
-  await deleteSharesByMessageIds(removedIds, userId);
-
-  req.app.get('io').broadcastClear(userId, { favoriteCount, groupId: req.groupId, ids: [...removedIds] });
-
-  return res.json({ success: true, favoriteCount, ids: [...removedIds] });
+  const { userId, groupId } = req;
+  const { favoriteCount, removed } = await getUserStorage(userId).clear(groupId);
+  const ids = removed.map((item) => item.id);
+  req.app.get('io').broadcastClear(userId, { favoriteCount, groupId, ids });
+  for (const message of removed) await deleteMessageFiles(message, userId);
+  return res.json({ success: true, favoriteCount, ids });
 });
 
-router.patch('/:id/group', requireAuth, validateGroup('body'), (req, res) => {
-  const state = getUserState(req.userId);
-  const message = state.messages.find((item) => item.id === req.params.id);
+router.patch('/:id/group', requireAuth, validateGroup('body'), async (req, res) => {
+  const message = await getUserStorage(req.userId).update(req.params.id, 'groupId', req.groupId);
   if (!message) return res.status(404).json({ error: '消息不存在' });
-
-  message.groupId = req.groupId;
-  schedulePersist(req.userId);
   const publicMessage = toPublicMessage(message, req.userId);
   req.app.get('io').broadcastMessageGroup(req.userId, publicMessage, req.get('x-source-socket-id'));
   res.json({ success: true, message: publicMessage });
@@ -348,17 +274,10 @@ router.patch('/:id/group', requireAuth, validateGroup('body'), (req, res) => {
 // 修改消息备注
 const handleUpdateRemark = async (req, res) => {
   const userId = req.userId;
-  const state = getUserState(userId);
   const { id } = req.params;
-  const message = state.messages.find((item) => item.id === id);
-  if (!message) {
-    return res.status(404).json({ error: '消息不存在' });
-  }
-
   const remark = typeof req.body.remark === 'string' ? req.body.remark.trim().slice(0, 500) : '';
-  message.remark = remark;
-  state.lastActivity = Date.now();
-  schedulePersist(userId);
+  const message = await getUserStorage(userId).update(id, 'remark', remark);
+  if (!message) return res.status(404).json({ error: '消息不存在' });
 
   const publicMessage = toPublicMessage(message, userId);
   req.app.get('io').broadcastRemark(userId, { id, remark, message: publicMessage });

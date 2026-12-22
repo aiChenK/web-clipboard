@@ -1,22 +1,14 @@
 const { getSettings, getShareConfig, getCollectionConfig } = require('./settings');
 const { readSession, revokeSessions } = require('./sessions');
 const { resolveIdentity, matchesUser } = require('./middleware/auth');
-const { getMessagesPage } = require('./storage');
+const { getUserStorage } = require('./storage');
 const { toPublicMessage } = require('./message');
 
-// 握手失败限流：同来源 1 分钟内最多 10 次失败，与 HTTP 独立计数
+// 包含缺少会话令牌等未提交账号密码的握手失败。
 const HANDSHAKE_FAIL_LIMIT = 10;
 const HANDSHAKE_FAIL_WINDOW_MS = 60 * 1000;
 const MAX_HANDSHAKE_SOURCES = 4096;
 const handshakeFailures = new Map();
-
-function getHandshakeKey(socket) {
-  const forwarded = socket.handshake.headers && socket.handshake.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  return socket.handshake.address || 'unknown';
-}
 
 function isHandshakeBlocked(key) {
   const entry = handshakeFailures.get(key);
@@ -149,8 +141,10 @@ function setupSocket(io) {
   }, HANDSHAKE_FAIL_WINDOW_MS).unref();
   io.httpServer.once('close', () => clearInterval(cleanup));
 
-  io.use((socket, next) => {
-    const sourceKey = getHandshakeKey(socket);
+  io.use((socket, next) => authenticateSocket(socket, next).catch(next));
+
+  async function authenticateSocket(socket, next) {
+    const sourceKey = socket.request.clientIp || socket.handshake.address;
     if (isHandshakeBlocked(sourceKey)) {
       return next(new Error('Authentication error: too many attempts, please retry later'));
     }
@@ -160,7 +154,8 @@ function setupSocket(io) {
     const credentials = password === undefined ? null : { userId, password };
     // 白名单内的其他来源也可能自动携带 Cookie，不能仅凭它订阅推送。
     const missingToken = session && !credentials && !webSession;
-    const result = resolveIdentity(session, webSession, credentials);
+    const result = await resolveIdentity(session, webSession, credentials, sourceKey);
+    if (result.status === 429) return next(new Error('Authentication error: too many attempts, please retry later'));
     if (missingToken || !result.ok || (userId !== undefined && !matchesUser(userId, result.userId))) {
       recordHandshakeFailure(sourceKey);
       return next(new Error('Authentication error: invalid credentials'));
@@ -173,7 +168,7 @@ function setupSocket(io) {
     }
     handshakeFailures.delete(sourceKey);
     next();
-  });
+  }
 
   io.on('connection', (socket) => {
     console.log('用户连接:', socket.id, '绑定用户ID:', socket.userId);
@@ -181,38 +176,27 @@ function setupSocket(io) {
     socket.emit('collection-config', getCollectionConfig());
     socket.emit('share-config', getShareConfig());
 
+    async function sync() {
+      try {
+        const page = await getUserStorage(socket.userId).page({ limit: getSettings().socketSyncLimit, sync: true });
+        socket.emit('sync', {
+          ...page,
+          messages: page.messages.map((msg) => toPublicMessage(msg, socket.userId))
+        });
+      } catch (error) {
+        console.error('消息同步失败:', error);
+        socket.disconnect(true);
+      }
+    }
+
     if (socket.userId) {
       socket.on('join', (userId) => {
-        // 安全防御：只能加入经由认证绑定到该 Socket 实例的自身房间
-        if (userId && userId === socket.userId) {
-          socket.join(userId);
-          console.log(`用户 ${socket.id} 成功加入自身房间: ${userId}`);
-
-          const initialPage = getMessagesPage({
-            before: Number.NaN,
-            limit: getSettings().socketSyncLimit,
-            userId
-          });
-
-          socket.emit('sync', {
-            ...initialPage,
-            messages: initialPage.messages.map((msg) => toPublicMessage(msg, userId))
-          });
-        } else {
-          console.warn(`用户 ${socket.id} 企图越权加入房间: ${userId}，已被拦截`);
-          socket.emit('error', '越权访问被拒绝');
-        }
+        if (userId !== socket.userId) return socket.emit('error', '越权访问被拒绝');
+        socket.join(socket.userId);
+        sync();
       });
     } else {
-      const initialPage = getMessagesPage({
-        before: Number.NaN,
-        limit: getSettings().socketSyncLimit
-      });
-
-      socket.emit('sync', {
-        ...initialPage,
-        messages: initialPage.messages.map((msg) => toPublicMessage(msg))
-      });
+      sync();
     }
 
     socket.on('disconnect', () => {

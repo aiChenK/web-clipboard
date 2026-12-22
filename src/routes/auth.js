@@ -3,7 +3,9 @@ const { ACCESS_PASSWORD, APP_VERSION } = require('../config');
 const { isMultiUserMode, getUser } = require('../users');
 const { authLimiter } = require('../middleware/rateLimit');
 const { resolveIdentity, matchesUser } = require('../middleware/auth');
-const { SESSION_COOKIE, durationMinutes, startSession, readSession, revokeSession } = require('../sessions');
+const {
+  SESSION_COOKIE, durationMinutes, createWebSession, readSession, renewSession, logoutSession
+} = require('../sessions');
 const { isSameOrigin } = require('../connection');
 
 const router = express.Router();
@@ -13,8 +15,8 @@ router.use('/auth', (req, res, next) => {
   next();
 });
 
-router.post('/auth', checkLoginSession, authLimiter, (req, res) => {
-  const { userId, password, duration = '30d' } = req.body || {};
+router.post('/auth', checkLoginSession, authLimiter, async (req, res) => {
+  const { userId, password, duration = 'remember' } = req.body || {};
   const minutes = durationMinutes.get(duration);
   if (req.webLogin && !minutes) return res.status(400).json({ success: false, error: '无效的登录时长' });
 
@@ -23,13 +25,13 @@ router.post('/auth', checkLoginSession, authLimiter, (req, res) => {
     return res.json({ success: true, noPassword: true, mode: 'single' });
   }
 
-  const result = resolveIdentity(req.session, undefined, { userId, password });
+  const result = await resolveIdentity(req.session, undefined, { userId, password });
   if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
   if ([userId, req.get('x-user-id'), req.query.userId].some((id) => id !== undefined && !matchesUser(id, result.userId))) {
     return res.status(403).json({ success: false, error: '请求身份不一致' });
   }
 
-  if (req.webLogin) startSession(req, res, result.userId, minutes);
+  if (req.webLogin) await createWebSession(req, res, result.userId, minutes);
   if (!multi) return res.json({ success: true, mode: 'single' });
   return res.json({
     success: true, mode: 'multi', userId: result.userId, displayName: getUser(result.userId).displayName
@@ -51,11 +53,12 @@ function checkLoginSession(req, res, next) {
   next();
 }
 
-router.get('/auth/status', (req, res) => {
+router.get('/auth/status', async (req, res) => {
+  const session = readSession(req);
+  const valid = session && await renewSession(req, res, session);
   const multi = isMultiUserMode();
   const status = { mode: multi ? 'multi' : 'single', requirePassword: multi || Boolean(ACCESS_PASSWORD) };
-  const session = readSession(req);
-  if (session) {
+  if (valid) {
     res.set('X-Web-Session', session.token);
     if (multi) {
       status.userId = session.userId;
@@ -65,12 +68,12 @@ router.get('/auth/status', (req, res) => {
   res.json(status);
 });
 
-router.post('/auth/logout', (req, res) => {
+router.post('/auth/logout', async (req, res) => {
   const session = readSession(req);
   if (!isSameOrigin(req) || (session && req.get('x-web-session') !== session.token)) {
     return res.status(403).json({ error: '会话验证失败' });
   }
-  revokeSession(session);
+  if (session) await logoutSession(session);
   res.clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: req.secure });
   res.json({ success: true });
 });

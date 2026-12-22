@@ -1,32 +1,19 @@
-/**
- * 用户表存储与凭证校验
- *
- * - users.json 是多用户模式的唯一真相源（内存中维护一份 Map 快照，启动时加载）
- * - 密码使用 scrypt + 每用户独立 salt 哈希，文件内不保存明文
- * - 多用户模式判定：用户表非空即多用户，因此新增/删除用户可即时生效、无需重启
- * - ACCESS_PASSWORDS 仅在 users.json 不存在时作为一次性种子导入
- */
-
-const fs = require('fs/promises');
-const path = require('path');
 const crypto = require('crypto');
-const {
-  USERS_FILE,
-  USER_ID_PATTERN,
-  envUserSeeds,
-  envUserSeedErrors,
-  envUserSeedWarnings
-} = require('./config');
-const { ensureDir } = require('./utils');
+const { promisify } = require('node:util');
+const { USER_ID_PATTERN } = require('./config');
+const { request } = require('./database');
 
-const USERS_FILE_VERSION = 1;
 const PASSWORD_MIN_LENGTH = 4;
 const PASSWORD_MAX_LENGTH = 128;
 const DISPLAY_NAME_MAX_LENGTH = 32;
 
-// scrypt 参数：N=16384 约 50-100ms/次，配合凭证缓存在请求链路上几乎无感
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const scrypt = promisify(crypto.scrypt);
+const MAX_ACTIVE_HASHES = 2;
+const MAX_QUEUED_HASHES = 64;
+const waiting = [];
+let activeHashes = 0;
 
 // 凭证缓存：避免每个 API 请求都跑一次 scrypt（key 为 userId + sha256(password)，不落盘、不含明文）
 const CREDENTIAL_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -37,8 +24,7 @@ const credentialCache = new Map();
 const users = new Map();
 
 // 用户不存在时用于对齐耗时的哑哈希（防止通过响应时间枚举用户名）
-const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
-const DUMMY_HASH = crypto.scryptSync('web-clipboard-dummy-credential', Buffer.from(DUMMY_SALT, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+const DUMMY_RECORD = { salt: crypto.randomBytes(16).toString('hex'), hash: crypto.randomBytes(SCRYPT_KEYLEN).toString('hex') };
 
 // ========== 基础工具 ==========
 
@@ -51,28 +37,41 @@ function isValidUserId(userId) {
   return USER_ID_PATTERN.test(userId);
 }
 
-function deriveKey(password, saltHex) {
-  return crypto.scryptSync(String(password), Buffer.from(saltHex, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+async function deriveKey(password, saltHex) {
+  if (activeHashes < MAX_ACTIVE_HASHES) {
+    activeHashes++;
+  } else {
+    if (waiting.length >= MAX_QUEUED_HASHES) {
+      throw Object.assign(new Error('密码校验繁忙，请稍后重试'), { code: 'HASH_BUSY' });
+    }
+    await new Promise((resolve) => waiting.push(resolve));
+  }
+  try {
+    return await scrypt(password, Buffer.from(saltHex, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+  } finally {
+    if (waiting.length) waiting.shift()();
+    else activeHashes--;
+  }
 }
 
+// 启动导入在数据库 Worker 的同步事务中执行。
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = deriveKey(password, salt).toString('hex');
+  const hash = crypto.scryptSync(password, Buffer.from(salt, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS).toString('hex');
   return { salt, hash };
 }
 
-function verifyPassword(record, password) {
-  if (!record || typeof record.salt !== 'string' || typeof record.hash !== 'string') return false;
-  const stored = Buffer.from(record.hash, 'hex');
-  const derived = deriveKey(password, record.salt);
-  if (stored.length !== derived.length) return false;
-  return crypto.timingSafeEqual(stored, derived);
+async function hashPasswordAsync(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return { salt, hash: (await deriveKey(password, salt)).toString('hex') };
 }
 
-// 用户不存在/格式非法时也执行一次哈希，使失败耗时与「密码错误」对齐
-function burnDummyHash(password) {
-  crypto.scryptSync(String(password || ''), Buffer.from(DUMMY_SALT, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS);
-  return crypto.timingSafeEqual(DUMMY_HASH, DUMMY_HASH);
+async function verifyPassword(record, password) {
+  if (!record || typeof record.salt !== 'string' || typeof record.hash !== 'string') return false;
+  const stored = Buffer.from(record.hash, 'hex');
+  const derived = await deriveKey(password, record.salt);
+  if (stored.length !== derived.length) return false;
+  return crypto.timingSafeEqual(stored, derived);
 }
 
 // ========== 模式判定 ==========
@@ -122,157 +121,15 @@ function listUserIds() {
   return Array.from(users.keys());
 }
 
-// ========== 持久化 ==========
-
-function serializeUsers() {
-  return JSON.stringify(
-    {
-      version: USERS_FILE_VERSION,
-      users: Array.from(users.values())
-    },
-    null,
-    2
-  );
-}
-
-// 原子写入：先写 .tmp 再 rename，文件权限 0600
-async function writeUsersFile() {
-  const payload = serializeUsers();
-  const tmpFile = `${USERS_FILE}.tmp`;
-
-  await ensureDir(path.dirname(USERS_FILE));
-  await fs.writeFile(tmpFile, payload, { encoding: 'utf8', mode: 0o600 });
-  await fs.rename(tmpFile, USERS_FILE);
-  await fs.chmod(USERS_FILE, 0o600).catch(() => {});
-}
-
-// 串行化写入，避免并发管理操作争抢同一个 .tmp 文件
-let saveChain = Promise.resolve();
-
-function persistUsers() {
-  saveChain = saveChain.then(writeUsersFile, writeUsersFile);
-  return saveChain;
+// 认证只读取已经提交的账号快照。
+function loadUsers(records) {
+  users.clear();
+  for (const record of records) users.set(record.id, record);
+  invalidateCredentialCache();
 }
 
 function invalidateCredentialCache() {
   credentialCache.clear();
-}
-
-// ========== 加载与种子导入 ==========
-
-function normalizeRecord(rawRecord) {
-  if (!rawRecord || typeof rawRecord !== 'object') return null;
-
-  const id = normalizeUserId(rawRecord.id);
-  if (!isValidUserId(id)) return null;
-  if (typeof rawRecord.salt !== 'string' || !rawRecord.salt) return null;
-  if (typeof rawRecord.hash !== 'string' || !rawRecord.hash) return null;
-
-  const createdAt = Number.isFinite(rawRecord.createdAt) ? rawRecord.createdAt : Date.now();
-
-  return {
-    id,
-    displayName: typeof rawRecord.displayName === 'string' ? rawRecord.displayName.slice(0, DISPLAY_NAME_MAX_LENGTH) : '',
-    salt: rawRecord.salt,
-    hash: rawRecord.hash,
-    enabled: rawRecord.enabled !== false,
-    createdAt,
-    updatedAt: Number.isFinite(rawRecord.updatedAt) ? rawRecord.updatedAt : createdAt
-  };
-}
-
-async function readUsersFile() {
-  try {
-    const raw = await fs.readFile(USERS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.users) ? parsed.users : null;
-
-    if (!list) {
-      throw new Error('users.json 结构非法：缺少 users 数组');
-    }
-
-    return list;
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
-/**
- * 启动时加载用户表。
- * - users.json 存在：直接加载，忽略 ACCESS_PASSWORDS（仅告警）
- * - users.json 不存在：若配置了 ACCESS_PASSWORDS 则一次性导入并落盘
- * @returns {Promise<{seeded: boolean, skipped: number}>}
- */
-async function loadUsers() {
-  const rawList = await readUsersFile();
-
-  if (rawList === null) {
-    users.clear();
-
-    if (!envUserSeeds.length) {
-      if (envUserSeedErrors.length) {
-        // 有配置但没有一条可用：属于配置事故，直接失败
-        throw new Error(`ACCESS_PASSWORDS 配置错误:\n${envUserSeedErrors.map((e) => `   - ${e}`).join('\n')}`);
-      }
-      return { seeded: false, skipped: 0 };
-    }
-
-    if (envUserSeedErrors.length) {
-      throw new Error(
-        `ACCESS_PASSWORDS 配置错误:\n${envUserSeedErrors.map((e) => `   - ${e}`).join('\n')}\n` +
-          '正确格式: ACCESS_PASSWORDS=user1:pass1,user2:pass2'
-      );
-    }
-
-    envUserSeedWarnings.forEach((warning) => console.warn(`⚠️ ${warning}`));
-
-    const now = Date.now();
-    for (const seed of envUserSeeds) {
-      const { salt, hash } = hashPassword(seed.password);
-      users.set(seed.userId, {
-        id: seed.userId,
-        displayName: '',
-        salt,
-        hash,
-        enabled: true,
-        createdAt: now,
-        updatedAt: now
-      });
-    }
-
-    await persistUsers();
-    console.log(`✅ 已将 ${users.size} 个环境变量用户导入 ${USERS_FILE}（此后以该文件为准）`);
-
-    return { seeded: true, skipped: 0 };
-  }
-
-  let skipped = 0;
-  const normalized = new Map();
-
-  for (const rawRecord of rawList) {
-    const record = normalizeRecord(rawRecord);
-    if (!record) {
-      skipped += 1;
-      continue;
-    }
-    normalized.set(record.id, record);
-  }
-
-  users.clear();
-  for (const [id, record] of normalized) {
-    users.set(id, record);
-  }
-
-  if (skipped > 0) {
-    console.warn(`⚠️ users.json 中有 ${skipped} 条用户记录无法解析，已跳过`);
-  }
-
-  if (envUserSeeds.length) {
-    console.warn('⚠️ 已存在 users.json，ACCESS_PASSWORDS 被忽略；请在管理界面维护用户');
-  }
-
-  return { seeded: false, skipped };
 }
 
 // ========== 变更操作 ==========
@@ -308,7 +165,7 @@ async function createUser({ id, password, displayName = '', enabled = true }) {
   const passwordError = validatePassword(password);
   if (passwordError) return { ok: false, code: 'invalid_password', error: passwordError };
 
-  const { salt, hash } = hashPassword(password);
+  const { salt, hash } = await hashPasswordAsync(password);
   const now = Date.now();
   const record = {
     id: userId,
@@ -320,23 +177,18 @@ async function createUser({ id, password, displayName = '', enabled = true }) {
     updatedAt: now
   };
 
+  await request('createUser', record);
   users.set(userId, record);
   invalidateCredentialCache();
-
-  try {
-    await persistUsers();
-  } catch (error) {
-    users.delete(userId);
-    return { ok: false, code: 'io_error', error: `写入用户表失败: ${error.message}` };
-  }
 
   return { ok: true, user: toPublicUser(record) };
 }
 
 async function updateUser(userId, patch = {}) {
-  const record = getUser(userId);
-  if (!record) return { ok: false, code: 'not_found', error: '用户不存在' };
+  const current = getUser(userId);
+  if (!current) return { ok: false, code: 'not_found', error: '用户不存在' };
 
+  const record = { ...current };
   // 先完成全部校验，再落到内存，避免校验失败时留下半成品修改
   const wantsPassword = patch.password !== undefined && patch.password !== null && patch.password !== '';
   let nextPasswordHash = null;
@@ -344,7 +196,7 @@ async function updateUser(userId, patch = {}) {
   if (wantsPassword) {
     const passwordError = validatePassword(patch.password);
     if (passwordError) return { ok: false, code: 'invalid_password', error: passwordError };
-    nextPasswordHash = hashPassword(patch.password);
+    nextPasswordHash = await hashPasswordAsync(patch.password);
   }
 
   if (Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
@@ -353,8 +205,6 @@ async function updateUser(userId, patch = {}) {
       return { ok: false, code: 'last_user', error: '至少保留一个可用用户，无法禁用最后一个用户' };
     }
   }
-
-  const previous = { ...record };
 
   if (Object.prototype.hasOwnProperty.call(patch, 'displayName')) {
     record.displayName = normalizeDisplayName(patch.displayName);
@@ -370,20 +220,14 @@ async function updateUser(userId, patch = {}) {
   }
 
   record.updatedAt = Date.now();
+  await request('updateUser', record);
+  users.set(record.id, record);
   invalidateCredentialCache();
-
-  try {
-    await persistUsers();
-  } catch (error) {
-    Object.assign(record, previous);
-    invalidateCredentialCache();
-    return { ok: false, code: 'io_error', error: `写入用户表失败: ${error.message}` };
-  }
 
   return { ok: true, user: toPublicUser(record) };
 }
 
-async function deleteUser(userId, { allowLastUser = false } = {}) {
+async function deleteUser(userId, { allowLastUser = false, purge = false } = {}) {
   const record = getUser(userId);
   if (!record) return { ok: false, code: 'not_found', error: '用户不存在' };
 
@@ -397,18 +241,10 @@ async function deleteUser(userId, { allowLastUser = false } = {}) {
     };
   }
 
+  const sharesDeleted = await request('deleteUser', record.id, purge);
   users.delete(record.id);
   invalidateCredentialCache();
-
-  try {
-    await persistUsers();
-  } catch (error) {
-    users.set(record.id, record);
-    invalidateCredentialCache();
-    return { ok: false, code: 'io_error', error: `写入用户表失败: ${error.message}` };
-  }
-
-  return { ok: true, user: toPublicUser(record) };
+  return { ok: true, user: toPublicUser(record), sharesDeleted };
 }
 
 // ========== 凭证校验 ==========
@@ -438,24 +274,19 @@ function storeCredentialCache(userId, password) {
 
 /**
  * 校验用户名 + 密码。
- * @returns {{ok: true, user: object} | {ok: false, code: 'invalid'|'disabled', error: string}}
+ * @returns {Promise<{ok: true, user: object} | {ok: false, code: 'invalid'|'disabled', error: string}>}
  */
-function authenticate(rawUserId, password) {
+async function authenticate(rawUserId, password) {
   const userId = normalizeUserId(rawUserId);
-
-  if (!userId || !isValidUserId(userId) || typeof password !== 'string' || !password) {
-    burnDummyHash(password);
-    return { ok: false, code: 'invalid', error: '用户名或密码错误' };
-  }
-
   const record = users.get(userId);
-  if (!record) {
-    burnDummyHash(password);
+  if (!record || typeof password !== 'string' || !password) {
+    await verifyPassword(DUMMY_RECORD, typeof password === 'string' ? password : '');
     return { ok: false, code: 'invalid', error: '用户名或密码错误' };
   }
 
   if (!hitCredentialCache(userId, password)) {
-    if (!verifyPassword(record, password)) {
+    // 异步派生期间可能改密或禁用，旧快照不能重新写回凭据缓存。
+    if (!await verifyPassword(record, password) || users.get(userId) !== record) {
       return { ok: false, code: 'invalid', error: '用户名或密码错误' };
     }
     storeCredentialCache(userId, password);
@@ -491,11 +322,11 @@ module.exports = {
   normalizeUserId,
   isValidUserId,
   hashPassword,
+  hashPasswordAsync,
   verifyPassword,
   invalidateCredentialCache,
 
   // 常量
-  USERS_FILE,
   PASSWORD_MIN_LENGTH,
   PASSWORD_MAX_LENGTH,
   DISPLAY_NAME_MAX_LENGTH

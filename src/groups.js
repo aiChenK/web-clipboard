@@ -1,33 +1,20 @@
-const { getUserState } = require('./storage');
 const MAX_GROUPS = 5;
 
-function getMessageCounts(state) {
-  const groups = Object.fromEntries(state.groups.map((group) => [group.id, 0]));
-  let favorites = 0;
-  for (const message of state.messages) {
-    if (message.favorite) favorites++;
-    if (message.groupId) groups[message.groupId]++;
-  }
-  return { messages: state.messages.length, favorites, groups };
-}
-
-function parseGroupId(value, groups, allowAll = false) {
+function parseGroupId(value, allowAll = false) {
   if (allowAll && (value === undefined || value === 'all')) return undefined;
   if (value === undefined || value === null || value === '' || (allowAll && value === 'ungrouped')) return null;
-  if (typeof value !== 'string' || !groups.some((group) => group.id === value)) {
-    throw new Error('分组不存在');
-  }
+  if (typeof value !== 'string') throw new RangeError('分组不存在');
   return value;
 }
 
 function validateGroup(source, allowAll = false) {
   return (req, res, next) => {
     try {
-      req.groupId = parseGroupId(req[source]?.groupId, getUserState(req.userId).groups, allowAll);
-      next();
+      req.groupId = parseGroupId(req[source]?.groupId, allowAll);
     } catch (error) {
-      res.status(400).json({ error: error.message });
+      return res.status(400).json({ error: error.message });
     }
+    next();
   };
 }
 
@@ -46,4 +33,4 @@ function validateGroupName(value, groups, excludeId = null) {
   return null;
 }
 
-module.exports = { MAX_GROUPS, getMessageCounts, parseGroupId, validateGroup, validateGroupName };
+module.exports = { MAX_GROUPS, parseGroupId, validateGroup, validateGroupName };

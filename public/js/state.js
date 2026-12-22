@@ -12,8 +12,7 @@ class StateManager {
     this.requirePassword = true;
     this.currentTab = 'messages'; // 'messages' 或 'favorites'
     
-    this.messages = [];
-    this.favorites = [];
+    this.messages = []; // 当前标签页已加载的消息（含收藏页）
     this.groups = [];
     this.currentGroup = 'all';
     this.hasMoreMessages = false;
@@ -33,7 +32,6 @@ class StateManager {
     this.uploadQueue = [];
     this.imageProcessingCount = 0;
     this.currentXhr = null;
-    this.shouldStickToBottom = false;
 
     // 搜索与分类状态
     this.searchKeyword = '';
@@ -42,14 +40,6 @@ class StateManager {
     this.searchTotal = 0;
 
     this.listeners = new Map();
-  }
-
-  resetSearch() {
-    this.searchKeyword = '';
-    this.searchCategory = 'all';
-    this.isSearchActive = false;
-    this.searchTotal = 0;
-    this.emit('searchReset');
   }
 
   on(event, callback) {

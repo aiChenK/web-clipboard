@@ -166,7 +166,7 @@ class HomeState(private val app: Application, private val scope: CoroutineScope,
         val oldest = messages.firstOrNull() ?: return api.messages(feed, filters)
         val limit = if (historyExpanded || selected.isNotEmpty()) (messages.size + 1).coerceAtMost(100) else null
         val page = api.messages(feed, filters, limit = limit)
-        if (feed == Feed.Favorites || (!historyExpanded && selected.isEmpty())) return page
+        if (!historyExpanded && selected.isEmpty()) return page
         return page.keepHistoryFrom(oldest) { before ->
             api.messages(feed, filters, before, limit = 100)
         }

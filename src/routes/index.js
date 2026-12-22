@@ -13,6 +13,7 @@ const collectRoutes = require('./collect');
 const shareRoutes = require('./share');
 const adminRoutes = require('./admin');
 const { apiLimiter, adminLimiter } = require('../middleware/rateLimit');
+const { databaseReady } = require('../database');
 
 // 上传静态文件响应加固：nosniff + 风险类型强制下载
 // （阻断 .html/.svg 等同源导航执行；<img>/<video> 嵌入渲染不受 Content-Disposition 影响）
@@ -62,7 +63,11 @@ function setupUploadRoutes(app) {
 
 // 设置 API 路由
 function setupApiRoutes(app) {
-  app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+  app.get('/api/health', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!databaseReady()) return res.status(503).json({ status: 'unavailable' });
+    res.json({ status: 'ok' });
+  });
 
   // 认证路由
   app.use('/api', authRoutes.router);
@@ -72,11 +77,7 @@ function setupApiRoutes(app) {
     if (error.type !== 'entity.too.large' || req.method !== 'POST' || req.path !== '/') return next(error);
     res.status(413).json({ error: 'JSON 请求体过大，图片和文件请改用 multipart/form-data 上传至 /api/messages/upload' });
   });
-  app.use('/api/messages', apiLimiter, messagesRoutes);
-
-  // 收藏路由（需要在 /api/messages 路径，但 favorites.js 已经处理了 /:id/favorite）
-  // 所以 favorites 路由需要挂载到 /api/messages
-  app.use('/api/messages', apiLimiter, favoritesRoutes);
+  app.use('/api/messages', apiLimiter, messagesRoutes, favoritesRoutes);
 
   // 兼容旧的路由 /api/favorites
   app.use('/api/favorites', apiLimiter, favoritesRoutes);
@@ -85,19 +86,25 @@ function setupApiRoutes(app) {
 
   app.use('/api/collections', apiLimiter, collectionsRoutes);
   app.use('/api/collect', apiLimiter, collectRoutes);
-  app.use(['/api/collections', '/api/collect'], (error, req, res, next) => {
-    if (res.headersSent) return next(error);
-    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: '请求格式错误' });
-    if (error.type === 'entity.too.large') return res.status(413).json({ error: '请求内容过大' });
-    console.error('收文件接口异常:', error);
-    res.status(500).json({ error: '保存失败，请稍后重试' });
-  });
 
   // 分享路由
   app.use('/api/share', apiLimiter, shareRoutes);
 
   // 管理端路由（未配置 ADMIN_PASSWORD 时由 admin.js 内部统一返回 404）
   app.use('/api/admin', adminLimiter, adminRoutes);
+
+  app.use('/api', (error, req, res, next) => {
+    if (res.headersSent) return next(error);
+    if (error.code === 'HASH_BUSY') return res.status(503).json({ error: error.message });
+    if (error.code === 'ACCOUNT_UNAVAILABLE') return res.status(403).json({ error: '账号不可用或运行模式已变化' });
+    if (error.code === 'GROUP_NOT_FOUND') return res.status(400).json({ error: '分组不存在' });
+    if (error.code === 'MESSAGE_NOT_FOUND') return res.status(400).json({ error: '创建分享失败' });
+    if (error.type === 'entity.parse.failed') return res.status(400).json({ error: '请求格式错误' });
+    if (error.type === 'entity.too.large') return res.status(413).json({ error: '请求内容过大' });
+    if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: '请求失败' });
+    console.error('API 请求失败:', error);
+    res.status(500).json({ error: '服务内部错误，请稍后重试' });
+  });
 }
 
 // 设置所有路由
@@ -117,6 +124,7 @@ function setupRoutes(app) {
 
   // 修订号放在路径里，旧 Service Worker 忽略查询串时也不会命中旧模块。
   app.get('/app-shell/:revision/app.js', (req, res) => res.sendFile(path.join(publicPath, 'app.js')));
+  app.get('/app-shell/:revision/share.js', (req, res) => res.sendFile(path.join(publicPath, 'share.js')));
   app.get('/app-shell/:revision/utils.js', (req, res) => res.sendFile(path.join(publicPath, 'utils.js')));
   app.get('/app-shell/:revision/style.css', (req, res) => res.sendFile(path.join(publicPath, 'style.css')));
   app.use('/app-shell/:revision/js', express.static(path.join(publicPath, 'js')));

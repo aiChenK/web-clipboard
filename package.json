@@ -1,8 +1,11 @@
 {
   "name": "web-clipboard",
-  "version": "1.13.1",
+  "version": "2.0.0",
   "description": "",
   "main": "server.js",
+  "engines": {
+    "node": "^22.16.0 || >=24"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",

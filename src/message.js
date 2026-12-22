@@ -23,6 +23,12 @@ function readMessageFilters(req, res, next) {
     keyword: typeof keyword === 'string' ? keyword.trim() : '',
     category: typeof category === 'string' ? category.trim() : 'all'
   };
+  const { before, beforeId, resumeId, limit } = req.query;
+  req.pagination = {
+    before: Number(before), limit: Number(limit),
+    beforeId: typeof beforeId === 'string' ? beforeId : undefined,
+    resumeId: typeof resumeId === 'string' ? resumeId : undefined
+  };
   next();
 }
 
