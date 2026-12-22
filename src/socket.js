@@ -2,6 +2,7 @@ const { getSettings, getShareConfig, getCollectionConfig } = require('./settings
 const { readSession, revokeSessions } = require('./sessions');
 const { resolveIdentity, matchesUser } = require('./middleware/auth');
 const { getUserStorage } = require('./storage');
+const { getUser } = require('./users');
 const { toPublicMessage } = require('./message');
 
 // 包含缺少会话令牌等未提交账号密码的握手失败。
@@ -88,6 +89,10 @@ const socketHelper = {
     } else {
       this.io.emit('message-remark', data);
     }
+  },
+
+  broadcastProfile(profile) {
+    this.io.to(profile.userId).emit('profile-updated', profile);
   },
 
   broadcastGroups(userId, data) {
@@ -193,6 +198,7 @@ function setupSocket(io) {
       socket.on('join', (userId) => {
         if (userId !== socket.userId) return socket.emit('error', '越权访问被拒绝');
         socket.join(socket.userId);
+        socket.emit('profile-updated', { userId, displayName: getUser(userId).displayName });
         sync();
       });
     } else {

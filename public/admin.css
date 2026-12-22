@@ -650,6 +650,19 @@ body::after {
   letter-spacing: 0.02em;
 }
 
+.name-label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-200);
+  font-variant-numeric: tabular-nums;
+}
+
+.name-label .over-limit {
+  color: var(--danger);
+}
+
 input[type="text"],
 input[type="password"],
 input[type="number"] {
@@ -901,6 +914,7 @@ td.cell-actions {
   margin-top: 2px;
   font-size: var(--fs-200);
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .row-actions {
@@ -1032,6 +1046,22 @@ td.cell-actions {
   color: var(--ink);
   font-family: var(--mono);
   font-size: 0.95em;
+}
+
+#display-name-dialog {
+  width: min(440px, 100% - 2 * var(--sp-4));
+  margin: auto;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+#display-name-dialog::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+}
+
+#display-name-hint {
+  font-size: var(--fs-200);
 }
 
 .modal-actions {

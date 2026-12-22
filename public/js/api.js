@@ -17,6 +17,20 @@ export async function authFetch(url, options = {}) {
   return response;
 }
 
+export async function updateDisplayName(displayName) {
+  const response = await authFetch('/api/auth/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ displayName })
+  });
+  const data = await response.json().catch((cause) => {
+    if (!(cause instanceof SyntaxError)) throw cause;
+    throw new Error(`保存显示名失败，服务器响应异常（HTTP ${response.status}）`, { cause });
+  });
+  if (!response.ok) throw new Error(data?.error || `保存显示名失败（HTTP ${response.status}）`);
+  return data;
+}
+
 export async function logout(webSession = state.webSession) {
   const response = await fetch('/api/auth/logout', {
     method: 'POST',

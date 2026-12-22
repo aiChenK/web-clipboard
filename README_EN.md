@@ -120,7 +120,9 @@ When deploying behind a proxy, restrict access to the backend port to the proxy 
 - **Single user** — With no accounts, everyone shares one clipboard. Set `ACCESS_PASSWORD` to require sign-in or leave it empty for password-free access.
 - **Multiple users** — As long as at least one account exists, even if disabled, sign-in requires a username and password. Each account has its own messages and attachments.
 
-Usernames must be 1–32 characters long and may contain only English letters, digits, underscores, and hyphens. The server converts letters to lowercase. You cannot rename an account after creation.
+Usernames must be 1–32 characters long and may contain only English letters, digits, underscores, and hyphens. The server converts letters to lowercase. The sign-in username cannot change after account creation.
+
+In multi-user mode, open **Settings → Change display name** on the web home page to edit your display name. Display names can be shared by multiple accounts and may contain up to 32 Unicode code points after trimming leading and trailing whitespace. Leave the field blank to show your username. Connected web clients for your account update immediately without signing you out. The Android app continues to show your username.
 
 `ACCESS_PASSWORDS` is for the initial account import only. Restarting the server will not import accounts again, even if the legacy account file was empty or you deleted the last account.
 
@@ -128,6 +130,7 @@ Usernames must be 1–32 characters long and may contain only English letters, d
 
 Set `ADMIN_PASSWORD` and open `/admin` to manage accounts, reset passwords, check attachment usage and service status, and edit site-wide settings.
 
+- Administrators can change the display name of any account in the user list, including disabled accounts. Refresh the list to see changes made by users.
 - Resetting a password, disabling an account, or deleting it immediately signs that user out of all browsers and disconnects their real-time connections. Disabling an account also closes its collection links.
 - When deleting an account, you can also delete its data. If you keep the data, a new account with the same username will inherit it.
 - Deleting the last account restores single-user mode. If `ACCESS_PASSWORD` is unset, anyone who can reach the main page can view and manage its contents.

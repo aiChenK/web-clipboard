@@ -7,11 +7,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Web Clipboard - 跨设备剪贴板</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/app-shell/2.0.0-r2/style.css">
+  <link rel="stylesheet" href="/app-shell/2.0.1/style.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#f3f2ee">
   <!-- 主题引导：必须在样式之后、绘制之前同步执行，否则深色用户会看到首屏闪白 -->
-  <script src="theme.js?v=2.0.0-r2"></script>
+  <script src="theme.js?v=2.0.1"></script>
   <!-- 先移除旧版凭据，再向服务器确认 HttpOnly 会话。 -->
   <script>
     (function () {
@@ -58,15 +58,17 @@
         <div id="settings-menu" class="action-menu" popover>
           <div class="settings-info">
             <strong id="settings-user"></strong>
+            <span id="settings-username"></span>
             <span id="message-count">0 条消息</span>
             <span id="settings-expiry"></span>
             <span>收藏后不会自动清理</span>
             <span id="upload-limit-info"></span>
           </div>
+          <button id="edit-display-name" class="hidden" type="button">修改显示名</button>
           <button id="clear-cache-btn" type="button" title="查看并清理本地图片缓存">清理缓存</button>
           <button id="clear-all" class="danger" type="button" title="清空未收藏的消息">清空未收藏</button>
           <button id="logout-btn" type="button">退出登录</button>
-          <div class="settings-version">Web Clipboard <span id="version">v2.0.0</span></div>
+          <div class="settings-version">Web Clipboard <span id="version">v2.0.1</span></div>
         </div>
       </div>
     </header>
@@ -353,6 +355,25 @@
     </form>
   </div>
 
+  <dialog id="display-name-dialog" aria-labelledby="display-name-title">
+    <form class="modal-content group-modal-content">
+      <h3 id="display-name-title" class="modal-title">修改显示名</h3>
+      <p>用户名　<strong id="display-name-user"></strong></p>
+      <label class="group-name-label" for="display-name">显示名</label>
+      <input id="display-name" name="displayName" class="group-name-input" autocomplete="off"
+        aria-describedby="display-name-hint" autofocus>
+      <div class="name-hint">
+        <span id="display-name-hint">留空则显示用户名。</span>
+        <output for="display-name"></output>
+      </div>
+      <div class="error-msg" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="confirm-modal" aria-labelledby="modal-message" aria-describedby="modal-hint">
     <form method="dialog" class="modal-content confirm-modal-content">
       <p id="modal-message">确定要清空未收藏的消息吗？</p>
@@ -506,9 +527,9 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/app-shell/2.0.0-r2/utils.js"></script>
-  <script src="cache.js?v=2.0.0-r2"></script>
-  <script type="module" src="/app-shell/2.0.0-r2/app.js"></script>
+  <script src="/app-shell/2.0.1/utils.js"></script>
+  <script src="cache.js?v=2.0.1"></script>
+  <script type="module" src="/app-shell/2.0.1/app.js"></script>
 </body>
 
 </html>

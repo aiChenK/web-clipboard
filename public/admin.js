@@ -3,6 +3,8 @@
  * 凭证：管理密码存 sessionStorage，逐请求通过 x-admin-password 头传递（与主应用同一套无会话风格）
  */
 
+import { bindDisplayNameCounter, bindDisplayNameDialog } from '/app-shell/2.0.1/js/components/display-name.js';
+
 (function () {
   'use strict';
 
@@ -24,6 +26,8 @@
   const migrateLegacy = document.getElementById('migrate-legacy');
   const newIdInput = document.getElementById('new-id');
   const newNameInput = document.getElementById('new-name');
+  const updateNameCounter = bindDisplayNameCounter(newNameInput, createBtn);
+  const displayNameDialog = document.getElementById('display-name-dialog');
   const newPasswordInput = document.getElementById('new-password');
   const settingsForm = document.getElementById('site-settings');
   const settingsInputs = Array.from(settingsForm.querySelectorAll('input[name]'));
@@ -141,6 +145,7 @@
   }
 
   function handleUnauthorized() {
+    displayNameDialog.close();
     adminPassword = '';
     sessionStorage.removeItem(STORAGE_KEY);
     panel.classList.add('hidden');
@@ -300,6 +305,7 @@
             <td class="col-activity">${formatTime(user.lastActivity || user.createdAt)}</td>
             <td class="cell-actions">
               <div class="row-actions">
+                <button class="btn btn-secondary btn-small" data-action="name" data-id="${escapeHtml(user.id)}">修改显示名</button>
                 <button class="btn btn-secondary btn-small" data-action="password" data-id="${escapeHtml(user.id)}">重置密码</button>
                 <button class="btn btn-secondary btn-small" data-action="toggle" data-id="${escapeHtml(user.id)}" data-enabled="${user.enabled ? '1' : '0'}">
                   ${user.enabled ? '禁用' : '启用'}
@@ -316,6 +322,7 @@
   // ========== 新建用户 ==========
 
   async function createUser() {
+    if (createBtn.disabled) return;
     const id = newIdInput.value.trim().toLowerCase();
     const displayName = newNameInput.value.trim();
     const password = newPasswordInput.value;
@@ -327,7 +334,7 @@
       return;
     }
 
-    createBtn.disabled = true;
+    newNameInput.readOnly = createBtn.disabled = true;
 
     try {
       const payload = { id, displayName, password };
@@ -361,11 +368,22 @@
         setMessage(createMsg, error.message, 'error');
       }
     } finally {
-      createBtn.disabled = false;
+      newNameInput.readOnly = false;
+      updateNameCounter();
     }
   }
 
   // ========== 用户操作 ==========
+
+  const openDisplayNameDialog = bindDisplayNameDialog(displayNameDialog, async (displayName, userId) => {
+    const { user } = await adminRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ displayName })
+    });
+    currentUsers = currentUsers.map((item) => item.id === user.id ? { ...item, ...user } : item);
+    renderUsers(currentUsers);
+    showToast('显示名已保存');
+  });
 
   async function toggleUser(userId, nextEnabled) {
     try {
@@ -493,13 +511,9 @@
   settingsForm.addEventListener('submit', saveSiteSettings);
   createBtn.addEventListener('click', createUser);
 
-  newPasswordInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') createUser();
-  });
-
-  [newIdInput, newNameInput].forEach((input) => {
+  [newIdInput, newNameInput, newPasswordInput].forEach((input) => {
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') createUser();
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) createUser();
     });
   });
 
@@ -510,6 +524,10 @@
     const userId = button.getAttribute('data-id');
     const action = button.getAttribute('data-action');
 
+    if (action === 'name') {
+      const user = currentUsers.find((item) => item.id === userId);
+      openDisplayNameDialog(user.id, user.displayName);
+    }
     if (action === 'delete') openDeleteModal(userId);
     if (action === 'password') openPasswordModal(userId);
     if (action === 'toggle') toggleUser(userId, button.getAttribute('data-enabled') !== '1');

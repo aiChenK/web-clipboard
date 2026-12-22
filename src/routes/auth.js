@@ -1,8 +1,9 @@
 const express = require('express');
 const { ACCESS_PASSWORD, APP_VERSION } = require('../config');
-const { isMultiUserMode, getUser } = require('../users');
-const { authLimiter } = require('../middleware/rateLimit');
-const { resolveIdentity, matchesUser } = require('../middleware/auth');
+const { isMultiUserMode, getUser, updateUser } = require('../users');
+const { queueWrite } = require('../storage');
+const { authLimiter, apiLimiter } = require('../middleware/rateLimit');
+const { requireAuth, resolveIdentity, matchesUser } = require('../middleware/auth');
 const {
   SESSION_COOKIE, durationMinutes, createWebSession, readSession, renewSession, logoutSession
 } = require('../sessions');
@@ -67,6 +68,28 @@ router.get('/auth/status', async (req, res) => {
   }
   res.json(status);
 });
+
+router.patch('/auth/profile', apiLimiter, checkProfileFields, requireAuth, (req, res) => queueWrite(async () => {
+  const { userId } = req;
+  if (!userId || !getUser(userId)?.enabled) {
+    return res.status(403).json({ error: '仅多用户模式下的可用账号可修改显示名' });
+  }
+
+  const result = await updateUser(userId, { displayName: req.body.displayName });
+  if (!result.ok) return res.status(400).json({ error: result.error });
+
+  const profile = { userId, displayName: result.user.displayName };
+  req.app.get('io').broadcastProfile(profile);
+  return res.json(profile);
+}));
+
+function checkProfileFields(req, res, next) {
+  // 鉴权中间件兼容请求体里的账号密码，先排除所有非显示名字段。
+  if (!Object.hasOwn(req.body ?? {}, 'displayName') || Object.keys(req.body).length !== 1) {
+    return res.status(400).json({ error: '请仅提交 displayName 字段' });
+  }
+  next();
+}
 
 router.post('/auth/logout', async (req, res) => {
   const session = readSession(req);

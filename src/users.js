@@ -144,9 +144,15 @@ function validatePassword(password) {
   return null;
 }
 
-function normalizeDisplayName(displayName) {
-  if (typeof displayName !== 'string') return '';
-  return displayName.trim().slice(0, DISPLAY_NAME_MAX_LENGTH);
+function parseDisplayName(value) {
+  if (typeof value !== 'string') {
+    return { ok: false, code: 'invalid_display_name', error: '显示名必须是字符串' };
+  }
+  const displayName = value.trim();
+  if ([...displayName].length > DISPLAY_NAME_MAX_LENGTH) {
+    return { ok: false, code: 'invalid_display_name', error: `显示名最多 ${DISPLAY_NAME_MAX_LENGTH} 个字符` };
+  }
+  return { ok: true, displayName };
 }
 
 async function createUser({ id, password, displayName = '', enabled = true }) {
@@ -164,12 +170,14 @@ async function createUser({ id, password, displayName = '', enabled = true }) {
 
   const passwordError = validatePassword(password);
   if (passwordError) return { ok: false, code: 'invalid_password', error: passwordError };
+  const name = parseDisplayName(displayName);
+  if (!name.ok) return name;
 
   const { salt, hash } = await hashPasswordAsync(password);
   const now = Date.now();
   const record = {
     id: userId,
-    displayName: normalizeDisplayName(displayName),
+    displayName: name.displayName,
     salt,
     hash,
     enabled: enabled !== false,
@@ -190,6 +198,12 @@ async function updateUser(userId, patch = {}) {
 
   const record = { ...current };
   // 先完成全部校验，再落到内存，避免校验失败时留下半成品修改
+  if (Object.hasOwn(patch, 'displayName')) {
+    const name = parseDisplayName(patch.displayName);
+    if (!name.ok) return name;
+    record.displayName = name.displayName;
+  }
+
   const wantsPassword = patch.password !== undefined && patch.password !== null && patch.password !== '';
   let nextPasswordHash = null;
 
@@ -206,10 +220,6 @@ async function updateUser(userId, patch = {}) {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(patch, 'displayName')) {
-    record.displayName = normalizeDisplayName(patch.displayName);
-  }
-
   if (Object.prototype.hasOwnProperty.call(patch, 'enabled')) {
     record.enabled = Boolean(patch.enabled);
   }
@@ -222,7 +232,7 @@ async function updateUser(userId, patch = {}) {
   record.updatedAt = Date.now();
   await request('updateUser', record);
   users.set(record.id, record);
-  invalidateCredentialCache();
+  if (nextPasswordHash || record.enabled !== current.enabled) invalidateCredentialCache();
 
   return { ok: true, user: toPublicUser(record) };
 }

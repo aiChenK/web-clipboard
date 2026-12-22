@@ -23,6 +23,7 @@ export function initSocketConnection(callbacks = {}) {
   const {
     onStatusChange,
     onSync,
+    onProfileUpdated,
     onNewMessage,
     onDeleteMessage,
     onClearMessages,
@@ -66,6 +67,10 @@ export function initSocketConnection(callbacks = {}) {
     if (onStatusChange) onStatusChange('connected', '已连接');
     state.emit('socket:reconnect');
     if (onSync) onSync(data);
+  });
+
+  socket.on('profile-updated', ({ userId, displayName }) => {
+    if (state.isAuthenticated && state.userId === userId) onProfileUpdated(displayName);
   });
 
   socket.on('message-new', (msg) => {

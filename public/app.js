@@ -10,6 +10,7 @@ import {
 } from './js/config.js';
 
 import { CollectionModal } from './js/components/collection-modal.js';
+import { bindDisplayNameDialog } from './js/components/display-name.js';
 import { BatchActions } from './js/batch-actions.js';
 import { MessageSelection } from './js/selection.js';
 import { PluginManager } from './js/plugin-manager.js';
@@ -21,6 +22,7 @@ import {
   fetchAuthStatus,
   login as apiLogin,
   logout as apiLogout,
+  updateDisplayName,
   fetchMessages,
   sendTextMessage,
   uploadMediaWithProgress,
@@ -86,6 +88,8 @@ const clearAllBtn = document.getElementById('clear-all');
 const logoutBtn = document.getElementById('logout-btn');
 const clearCacheBtn = document.getElementById('clear-cache-btn');
 const currentUserEl = document.getElementById('current-user');
+const editDisplayNameBtn = document.getElementById('edit-display-name');
+const displayNameDialog = document.getElementById('display-name-dialog');
 const settingsMenu = document.getElementById('settings-menu');
 const confirmModal = document.getElementById('confirm-modal');
 const connectionStatus = document.getElementById('connection-status');
@@ -1242,9 +1246,14 @@ if (fileInput) {
   });
 }
 
+function blocksFileUpload() {
+  return pluginManager.isOpen || batchActions.dialog.open || confirmModal.open ||
+    displayNameDialog.open || collectionModal.modal.offsetHeight > 0;
+}
+
 // 粘贴文件与图片
 document.addEventListener('paste', (e) => {
-  if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
+  if (blocksFileUpload()) return;
   const items = e.clipboardData && e.clipboardData.items;
   if (!items) return;
 
@@ -1267,7 +1276,7 @@ let dragCounter = 0;
 if (dropZone) {
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
-    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
+    if (blocksFileUpload()) return;
     dragCounter++;
     if (dropOverlay) dropOverlay.classList.remove('hidden');
   });
@@ -1288,7 +1297,7 @@ if (dropZone) {
     dragCounter = 0;
     if (dropOverlay) dropOverlay.classList.add('hidden');
 
-    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || collectionModal.modal.offsetHeight) return;
+    if (blocksFileUpload()) return;
     const dt = e.dataTransfer;
     if (dt && dt.files && dt.files.length > 0) {
       enqueueFilesForUpload(dt.files);
@@ -1639,11 +1648,27 @@ logoutBtn.addEventListener('click', async () => {
   endSession();
 });
 
+const openDisplayNameDialog = bindDisplayNameDialog(displayNameDialog, async (displayName) => {
+  const profile = await updateDisplayName(displayName);
+  applyDisplayName(profile.displayName);
+  showToast('显示名已保存');
+});
+
+editDisplayNameBtn.addEventListener('click', () => {
+  openDisplayNameDialog(state.userId, state.displayName);
+});
+
+function applyDisplayName(displayName) {
+  state.displayName = displayName;
+  currentUserEl.textContent = displayName || state.userId;
+  document.getElementById('settings-user').textContent = currentUserEl.textContent;
+  document.getElementById('settings-username').textContent = displayName ? `用户名：${state.userId}` : '';
+}
+
 // ========== 应用登录与初始化流 ==========
 function enterApp(identity) {
   state.currentMode = identity.mode;
   state.userId = identity.userId || null;
-  state.displayName = identity.displayName || '';
   state.webSession = identity.webSession || 'public';
   state.requirePassword = state.webSession !== 'public';
   logoutBtn.classList.toggle('hidden', !state.requirePassword);
@@ -1657,8 +1682,8 @@ function enterApp(identity) {
   state.isAuthenticated = true;
 
   if (state.currentMode === 'multi' && state.userId) {
-    currentUserEl.textContent = state.displayName || state.userId;
-    document.getElementById('settings-user').textContent = currentUserEl.textContent;
+    editDisplayNameBtn.classList.remove('hidden');
+    applyDisplayName(identity.displayName || '');
   }
 
   connectSocket();
@@ -1725,6 +1750,7 @@ if (usernameInput) {
 
 // ========== Socket.IO 实时通信组装 ==========
 initSocketConnection({
+  onProfileUpdated: applyDisplayName,
   onStatusChange: (statusCls, text) => {
     if (connectionStatus) {
       connectionStatus.className = `status ${statusCls}`;
@@ -1806,7 +1832,8 @@ state.on('imageProcessingChange', (count) => {
 // 原生 dialog 自行处理 Escape，页面弹层优先于多选。
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || e.defaultPrevented || e.repeat) return;
+    if (pluginManager.isOpen || batchActions.dialog.open || confirmModal.open || displayNameDialog.open ||
+        e.defaultPrevented || e.repeat) return;
     if (document.querySelector('.action-menu:popover-open')) return;
     if (batchActions.more.getAttribute('aria-expanded') === 'true') {
       batchActions.closeMenu();

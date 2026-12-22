@@ -2376,7 +2376,7 @@ mark.search-highlight {
    ========================================================================== */
 
 .modal,
-#confirm-modal[open] {
+:is(#confirm-modal, #display-name-dialog)[open] {
   position: fixed;
   inset: 0;
   z-index: 2000;
@@ -2422,7 +2422,8 @@ mark.search-highlight {
   white-space: pre-line;
 }
 
-#confirm-modal {
+#confirm-modal,
+#display-name-dialog {
   width: 100%;
   height: 100%;
   max-width: none;
@@ -2430,8 +2431,31 @@ mark.search-highlight {
   border: 0;
 }
 
-#confirm-modal::backdrop {
+#confirm-modal::backdrop,
+#display-name-dialog::backdrop {
   background: transparent;
+}
+
+#display-name-user {
+  overflow-wrap: anywhere;
+}
+
+.name-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  font-size: var(--fs-200);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.name-hint .over-limit {
+  color: var(--danger);
+}
+
+#display-name-dialog .error-msg:empty {
+  display: none;
 }
 
 .confirm-modal-content {
@@ -3751,7 +3775,7 @@ body:has(.share-page) {
   }
 
   .modal,
-  #confirm-modal[open] {
+  :is(#confirm-modal, #display-name-dialog)[open] {
     padding: var(--sp-4);
     align-items: flex-end;
   }

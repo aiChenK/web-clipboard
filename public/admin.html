@@ -8,9 +8,9 @@
   <title>Web Clipboard - 用户管理</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <meta name="theme-color" content="#f3f2ee">
-  <link rel="stylesheet" href="/admin.css?v=2.0.0-r2">
+  <link rel="stylesheet" href="/admin.css?v=2.0.1">
   <!-- 主题引导：绘制前同步执行，避免深色用户首屏闪白 -->
-  <script src="/theme.js?v=2.0.0-r2"></script>
+  <script src="/theme.js?v=2.0.1"></script>
 </head>
 
 <body>
@@ -188,7 +188,10 @@
                 spellcheck="false">
             </div>
             <div class="field">
-              <label for="new-name">显示名（可选）</label>
+              <div class="name-label">
+                <label for="new-name">显示名（可选）</label>
+                <output for="new-name"></output>
+              </div>
               <input type="text" id="new-name" placeholder="例如 老张">
             </div>
             <div class="field">
@@ -259,6 +262,27 @@
     </div>
   </div>
 
+  <dialog id="display-name-dialog" class="modal-box" aria-labelledby="display-name-title">
+    <form>
+      <h3 id="display-name-title">修改显示名</h3>
+      <p>用户名　<strong id="display-name-user"></strong></p>
+      <div class="field">
+        <div class="name-label">
+          <label for="display-name">显示名</label>
+          <output for="display-name"></output>
+        </div>
+        <input type="text" id="display-name" name="displayName" autocomplete="off"
+          aria-describedby="display-name-hint" autofocus>
+        <span class="muted" id="display-name-hint">留空则显示用户名。</span>
+      </div>
+      <div class="msg error" role="alert"></div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 重置密码 -->
   <div id="password-modal" class="modal hidden">
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="password-title">
@@ -278,7 +302,7 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="/admin.js?v=2.0.0-r2"></script>
+  <script type="module" src="/admin.js?v=2.0.1"></script>
 </body>
 
 </html>

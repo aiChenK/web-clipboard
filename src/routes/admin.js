@@ -253,6 +253,8 @@ router.patch('/users/:id', serialized(async (req, res) => {
   // 改密或禁用后立刻断开会话，强制客户端用新凭证重新登录
   if (patch.password !== undefined || patch.enabled === false) {
     socketHelper.disconnectUser(userId);
+  } else if (patch.displayName !== undefined) {
+    socketHelper.broadcastProfile({ userId, displayName: result.user.displayName });
   }
 
   return res.json({ user: result.user });
