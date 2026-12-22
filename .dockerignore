@@ -4,6 +4,7 @@ npm-debug.log
 .gitignore
 *.md
 .env
+scripts.local/
+ecosystem.config.cjs
 data/
 android/
-build-install-android.sh
